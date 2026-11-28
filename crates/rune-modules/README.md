@@ -59,6 +59,7 @@ See each module for documentation:
 * `time` for the [time module][time]
 * `toml` for the [toml module][toml]
 
+[base64]: https://docs.rs/rune-modules/latest/rune_modules/base64/index.html
 [core]: https://docs.rs/rune-modules/0/rune_modules/core/
 [fmt]: https://docs.rs/rune-modules/0/rune_modules/fmt/
 [fs]: https://docs.rs/rune-modules/0/rune_modules/fs/

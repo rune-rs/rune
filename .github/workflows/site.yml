@@ -10,11 +10,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
       with:
         targets: wasm32-unknown-unknown
-    - uses: peaceiris/actions-mdbook@v1
+    - uses: peaceiris/actions-mdbook@v2
       with:
         mdbook-version: latest
     - run: cargo run -p site -- build -o target/site
@@ -29,7 +29,7 @@ jobs:
         RUSTFLAGS: --cfg rune_docsrs
         RUSTDOCFLAGS: --cfg rune_docsrs
     - run: mv target/doc target/site/api
-    - uses: peaceiris/actions-gh-pages@v3
+    - uses: peaceiris/actions-gh-pages@v4
       with:
         deploy_key: ${{ secrets.ACTIONS_DEPLOY_KEY }}
         external_repository: rune-rs/rune-rs.github.io

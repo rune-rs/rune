@@ -25,7 +25,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
     - uses: Swatinem/rust-cache@v2
     - run: cargo test --all-targets
@@ -39,7 +39,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - uses: udoprog/actions@kick
     - uses: dtolnay/rust-toolchain@stable
     - uses: Swatinem/rust-cache@v2
@@ -47,7 +47,7 @@ jobs:
       id: release
     - run: cargo build --release
     - run: cargo run -p builder -- --channel ${{steps.release.outputs.version}}
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: dist-${{matrix.os}}
         path: dist
@@ -56,13 +56,13 @@ jobs:
     needs: [test, build]
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - uses: udoprog/actions@kick
-    - uses: actions/download-artifact@v7
+    - uses: actions/download-artifact@v8
       with: {name: dist-macos-latest, path: dist}
-    - uses: actions/download-artifact@v7
+    - uses: actions/download-artifact@v8
       with: {name: dist-windows-latest, path: dist}
-    - uses: actions/download-artifact@v7
+    - uses: actions/download-artifact@v8
       with: {name: dist-ubuntu-latest, path: dist}
     - run: kick gh release --upload "dist/*" --github-action
       env:
