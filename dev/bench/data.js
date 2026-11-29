@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795847259155,
+  "lastUpdate": 1795931218789,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -36565,6 +36565,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 522,
             "range": "± 4",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "id": "92c048d3ac9f8f9ebb92b5a7e95ba6b9f614342b",
+          "message": "Update lints",
+          "timestamp": "2026-11-28T19:50:06Z",
+          "url": "https://github.com/rune-rs/rune/commit/92c048d3ac9f8f9ebb92b5a7e95ba6b9f614342b"
+        },
+        "date": 1795931217279,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 8725873,
+            "range": "± 70130",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 5266560,
+            "range": "± 51868",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1160,
+            "range": "± 13",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1437,
+            "range": "± 17",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 188205,
+            "range": "± 3658",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1100162,
+            "range": "± 20324",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 296947815,
+            "range": "± 2553894",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 252926825,
+            "range": "± 2738082",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 12445731,
+            "range": "± 123057",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 30715479,
+            "range": "± 615745",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 660116,
+            "range": "± 7112",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 7098039,
+            "range": "± 56131",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 37631015,
+            "range": "± 227425",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 6082183,
+            "range": "± 121924",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 236430,
+            "range": "± 4268",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 2621652,
+            "range": "± 21462",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 538,
+            "range": "± 6",
             "unit": "ns/iter"
           }
         ]
