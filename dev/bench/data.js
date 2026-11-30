@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795931218789,
+  "lastUpdate": 1796019623082,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -36689,6 +36689,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 538,
             "range": "± 6",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "id": "c1fc9bf9d389c8ea78b5f467f1ddfd539ce531b3",
+          "message": "Download release artifacts with a wildcard pattern\n\nReplace the three per-OS download-artifact steps in the publish job\nwith a single step matching dist-* and merging them into dist.",
+          "timestamp": "2026-11-29T20:47:46Z",
+          "url": "https://github.com/rune-rs/rune/commit/c1fc9bf9d389c8ea78b5f467f1ddfd539ce531b3"
+        },
+        "date": 1796019621679,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 10001061,
+            "range": "± 398621",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 5571388,
+            "range": "± 32396",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1164,
+            "range": "± 10",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1342,
+            "range": "± 23",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 207577,
+            "range": "± 2674",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1248530,
+            "range": "± 11009",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 304752984,
+            "range": "± 5369939",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 260710534,
+            "range": "± 2374353",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 11517450,
+            "range": "± 236429",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 25070064,
+            "range": "± 542656",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 679261,
+            "range": "± 3480",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 7327812,
+            "range": "± 38420",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 38583008,
+            "range": "± 321315",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 6238147,
+            "range": "± 33023",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 224530,
+            "range": "± 4685",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 2488602,
+            "range": "± 20225",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 459,
+            "range": "± 4",
             "unit": "ns/iter"
           }
         ]
