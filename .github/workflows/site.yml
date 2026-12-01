@@ -6,6 +6,10 @@ on:
     branches:
       - main
 
+env:
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
 jobs:
   build:
     runs-on: ubuntu-latest

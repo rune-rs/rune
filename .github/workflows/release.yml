@@ -20,6 +20,8 @@ on:
 env:
   KICK_VERSION: "${{github.event.inputs.channel}} || nightly"
   RUST_LOG: kick=trace
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
 
 jobs:
   test:
