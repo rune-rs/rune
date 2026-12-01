@@ -165,7 +165,7 @@ impl Vm {
 
     /// How much the machine's worklist has grown, which it keeps rather than
     /// growing one for every value it takes apart.
-    #[cfg(test)]
+    #[cfg(all(test, not(miri)))]
     pub(crate) fn worklist_capacity(&self) -> usize {
         self.worklist.capacity()
     }

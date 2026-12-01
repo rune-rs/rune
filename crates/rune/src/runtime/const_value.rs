@@ -707,7 +707,7 @@ impl ToValue for ConstValueBuf {
 
 impl ConstValue {
     #[inline]
-    #[cfg(test)]
+    #[cfg(all(test, not(miri)))]
     pub(crate) fn to_value(&self) -> Result<Value, RuntimeError> {
         self.to_value_with(&EmptyConstContext)
     }

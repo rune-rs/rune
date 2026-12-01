@@ -66,7 +66,7 @@ impl Error {
     }
 
     /// Convert into the kind of the error.
-    #[cfg(test)]
+    #[cfg(all(test, not(miri)))]
     pub(crate) fn into_kind(self) -> ErrorKind {
         *self.kind
     }

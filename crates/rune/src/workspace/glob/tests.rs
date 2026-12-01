@@ -1,4 +1,6 @@
-use super::{Fragment, Glob};
+use super::Fragment;
+#[cfg(not(miri))]
+use super::Glob;
 use crate::support::Result;
 
 #[test]

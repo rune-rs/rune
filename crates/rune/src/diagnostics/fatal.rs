@@ -45,7 +45,7 @@ impl FatalDiagnostic {
     }
 
     /// The kind of the load error.
-    #[cfg(test)]
+    #[cfg(all(test, not(miri)))]
     pub(crate) fn into_kind(self) -> FatalDiagnosticKind {
         Box::into_inner(self.kind)
     }

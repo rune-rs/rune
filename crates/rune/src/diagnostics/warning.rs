@@ -27,7 +27,7 @@ impl WarningDiagnostic {
         &self.kind
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, not(miri)))]
     pub(crate) fn into_kind(self) -> WarningDiagnosticKind {
         self.kind
     }

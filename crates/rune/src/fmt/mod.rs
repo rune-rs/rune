@@ -155,7 +155,7 @@ impl<'a> Prepare<'a> {
 }
 
 /// Format the given source with the specified options.
-#[cfg(test)]
+#[cfg(all(test, not(miri)))]
 pub(crate) fn layout_source_with(
     source: &str,
     source_id: SourceId,

@@ -153,7 +153,7 @@ impl<I, O> Builder<I, O> {
     /// Have the output of `cargo metadata` produced by `metadata` rather than
     /// by running cargo, which is what lets a test describe a cargo project
     /// without one being there.
-    #[cfg(test)]
+    #[cfg(all(test, not(miri)))]
     pub(crate) fn with_cargo_metadata(mut self, metadata: cargo::Metadata) -> Self {
         self.metadata = Some(metadata);
         self
