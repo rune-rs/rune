@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796019623082,
+  "lastUpdate": 1796242443625,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -36813,6 +36813,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 459,
             "range": "± 4",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "id": "584346205d34936540b44607be3e1b74776df3f9",
+          "message": "Gate out miri stuff",
+          "timestamp": "2026-12-01T20:36:04Z",
+          "url": "https://github.com/rune-rs/rune/commit/584346205d34936540b44607be3e1b74776df3f9"
+        },
+        "date": 1796242442524,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 13510623,
+            "range": "± 164628",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 7027646,
+            "range": "± 233618",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1535,
+            "range": "± 23",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1747,
+            "range": "± 46",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 260573,
+            "range": "± 3236",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1539393,
+            "range": "± 47919",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 405429737,
+            "range": "± 4929276",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 338400581,
+            "range": "± 3066259",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 14794591,
+            "range": "± 66387",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 31496785,
+            "range": "± 253932",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 938880,
+            "range": "± 4754",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 10221635,
+            "range": "± 95535",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 53686301,
+            "range": "± 658353",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 9042821,
+            "range": "± 61086",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 293484,
+            "range": "± 5048",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 3259189,
+            "range": "± 32758",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 606,
+            "range": "± 3",
             "unit": "ns/iter"
           }
         ]
