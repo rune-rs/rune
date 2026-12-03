@@ -92,12 +92,12 @@ miscompilation will definitely cause the wrong closure to be called. You know,
 the one that *doesn't* perform your security checks 😅.
 
 But the more poking and prodding people do, the more issues will be found. Every
-solved issue brings Rune one step close to being production ready. Every set of
+solved issue brings Rune one step closer to being production ready. Every set of
 eyeballs that takes a look can bring fresh perspective and ideas, making the
 project better for me and everyone else.
 
 I really want to thank Jonathan Turner and all the contributors to the Rhai
-project. They have been an an immense inspiration to me.
+project. They have been an immense inspiration to me.
 
 You can find the project [on its GitHub page][github]. I hope you'll enjoy using
 it as much as I've enjoyed making it!
@@ -109,7 +109,6 @@ it as much as I've enjoyed making it!
 [base level of complexity]: https://en.wikipedia.org/wiki/Waterbed_theory
 [compiled straight into the bot]: https://github.com/udoprog/OxidizeBot/tree/main/bot/src/module
 [OxidizeBot]: https://github.com/udoprog/OxidizeBot
-[Rust]: https://rust-lang.org
 [Rhai]: https://github.com/jonathandturner/rhai
 [I contributed a bit to the project]: https://github.com/jonathandturner/rhai/commits?author=udoprog
 [like Lua]: https://www.lua.org/pil/26.1.html

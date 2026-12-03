@@ -1,8 +1,7 @@
 # Concepts
 
-This chapter covers common concepts that appear in almost all programming
-languages, and how they work in Rune.
+This chapter introduces the core building blocks of Rune, from scripts and
+modules to functions, variables, control flow, and pattern matching.
 
-Hopefully these should be familiar to anyone who's used imperative programming
-languages before. We'll try to take each concept and describe how they work with
-examples, one at a time.
+If you have used an imperative programming language before, most of these ideas
+will feel familiar. Each section covers one concept with runnable examples.

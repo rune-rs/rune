@@ -1,4 +1,4 @@
 # Deprecated
 
-These are section of the book which have been deprecated for one reason or
-another, but we still want to provide links to.
+These are sections of the book that have been deprecated and kept only to
+preserve old links.

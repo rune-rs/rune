@@ -1,10 +1,13 @@
 # Try operator
 
-The try operator (`?`) is a control flow operator which causes a function to
-return early in case the value being tried over has a certain value.
+The try operator (`?`) unwraps a successful value or returns early from the
+enclosing function when a value represents failure or absence:
 
-For `Option`, this causes the function to return if it has the `Option::None`
-variant.
+* On `Option`, `?` returns `None` early, or unwraps `Some(value)` to `value`.
+* On `Result`, `?` returns `Err(error)` early, or unwraps `Ok(value)` to
+  `value`.
+
+Here is an example using `?` with `Option`:
 
 ```rune
 {{#include ../../scripts/book/try_operator/basic_try.rn}}

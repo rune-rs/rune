@@ -3,7 +3,7 @@
 [hero]
 eyebrow = "An embeddable dynamic language for Rust"
 headline = "Scripting that feels like Rust."
-lead = "Rune gives your Rust application a fast, async-first scripting language with the syntax your team already knows. Embed it in a few lines, then let your users program it."
+lead = "Add a dynamically typed scripting language to your Rust application. Scripts use familiar Rust-like syntax, support async code, and can be changed without recompiling the host."
 install = "cargo add rune"
 file = "ship.rn"
 source = """
@@ -36,17 +36,17 @@ pub fn main() {
 [[features]]
 icon = "code"
 title = "Looks like Rust"
-text = "Structs, enums, pattern matching, closures, modules and the `?` operator, without types to annotate or a borrow checker to satisfy."
+text = "Structs, enums, pattern matching, closures, modules and the `?` operator, with dynamic typing and reference counting instead of static type annotations."
 
 [[features]]
 icon = "async"
 title = "Async from the start"
-text = "Async functions, closures and blocks, `select`, generators and streams are part of the language, and the host awaits a script like any other future."
+text = "Async functions, closures, blocks, `select`, generators and streams are built into the language, and your Rust host can await a script like any other future."
 
 [[features]]
 icon = "plug"
 title = "Embeds cleanly"
-text = "Expose Rust functions and types through a `Module`, call into scripts with `vm.call`, convert values with serde, and reload scripts while the host keeps running."
+text = "Expose Rust functions and types through a `Module`, call scripts with `vm.call`, convert values with serde, and reload updated scripts without restarting the host."
 
 [[features]]
 icon = "shield"
@@ -55,8 +55,8 @@ text = "Instruction budgets, memory limits and a bounded compiler keep a script 
 
 [[features]]
 icon = "zap"
-title = "Compact and fast"
-text = "Scripts compile to a compact representation for a stack-based virtual machine, constants are evaluated at compile time, and a compiled unit can run on many threads at once."
+title = "Compiled for a VM"
+text = "Scripts compile to compact bytecode for a stack-based virtual machine. Constants are evaluated at compile time, and one compiled unit can be shared across threads."
 
 [[features]]
 icon = "tool"
@@ -65,7 +65,7 @@ text = "The `rune` CLI comes with a language server, a formatter, a documentatio
 
 [[examples]]
 title = "Pattern matching"
-text = "Enums with data, guards and destructuring. If you can read Rust, you can already read Rune."
+text = "Enums with data, match guards and destructuring work much like they do in Rust, without requiring type annotations."
 source = """
 enum Shape {
     Circle(r),
@@ -95,7 +95,7 @@ pub fn main() {
 
 [[examples]]
 title = "Generators"
-text = "A function which `yield`s is a generator: an infinite sequence, computed only as far as it is used."
+text = "Any function that uses `yield` becomes a generator, producing values one at a time on demand."
 source = """
 fn fibonacci() {
     let a = 0;
@@ -149,7 +149,7 @@ pub fn main() {
 
 [[examples]]
 title = "Async & select"
-text = "`async` functions, `.await`, `join` and `select` are part of the language, not a library bolted on."
+text = "`async` functions, `.await`, `future::join` and `select` are built into the language and virtual machine."
 source = """
 use std::future;
 
@@ -200,7 +200,7 @@ pub fn main() {
 
 [[examples]]
 title = "Compile-time constants"
-text = "A constant can be computed by running code in the compiler, so the work is done once rather than every call."
+text = "A `const` block is evaluated while the script compiles, so the result is computed once instead of on every call."
 source = """
 const PRIMES = {
     let primes = [];
@@ -234,7 +234,7 @@ pub fn main() {
 
 [safeguards]
 eyebrow = "Safeguards"
-title = "Go ahead, try to hang it."
+title = "Bound what a script can use."
 text = "Every script on this site runs with a budget of a million instructions, so this endless loop stops with an error instead of freezing the page. The budget is one of several limits a host sets around a script."
 source = """
 pub fn main() {

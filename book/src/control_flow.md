@@ -1,17 +1,16 @@
 # Control Flow
 
-Rune supports a number of control flow expressions. We will be dedicating this
-section to describe the most common ones.
+Control flow expressions decide which branches of code run and when a function
+exits. This section covers `return` and `if`.
 
 ## `return` expression
 
-In the previous section we talked about functions. And one of the primary things
-a function does is return things. The `return` expression allows for returning
-from the current function. If used without an argument, the function will return
-a unit `()`.
+The `return` expression exits the current function early and yields a value. If
+used without a value, the function returns the *unit* value `()` (an empty value
+indicating nothing meaningful is returned).
 
-The last statement in a function is known as an *implicit return*, and will be
-what the function returns by default unless a `return` is specified.
+If the last expression in a function has no trailing semicolon, it is an
+*implicit return* and becomes the function's return value automatically:
 
 ```rune
 {{#include ../../scripts/book/control_flow/numbers_game.rn}}
@@ -25,8 +24,8 @@ something else
 
 ## `if` expressions
 
-If expressions allow you to provide a condition with one or more code branches.
-If the condition is `true`, the provided block of code will run.
+An `if` expression checks a boolean condition and runs its block when that
+condition is `true`:
 
 ```rune
 {{#include ../../scripts/book/control_flow/conditional.rn}}
@@ -61,10 +60,9 @@ $> cargo run -- run scripts/book/control_flow/conditional_else_ifs.rn
 the number is smaller than 5
 ```
 
-Do note however that if you have *many* conditions, it might be cleaner to use
-a `match`.
-
-This will be covered in a later section, but here is a sneak peek:
+When you have several conditions to check against the same value, a `match`
+expression is often clearer than a long chain of `else if` branches. Pattern
+matching is covered in detail later in this chapter, but here is a preview:
 
 ```rune
 {{#include ../../scripts/book/control_flow/first_match.rn}}

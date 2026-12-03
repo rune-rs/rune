@@ -1,30 +1,27 @@
 # Call frames
 
-Call frames are a cheap isolation mechanism available in the virtual machine.
-They define a subslice in the stack, preventing the vm from accessing values
-that are outside of the slice.
+Call frames isolate each function call on the virtual machine stack. A call
+frame defines a slice of the stack, preventing instructions inside one function
+from reading or writing values outside its own slice.
 
-They have the following rules:
-* Instructions cannot access values outside of their current call frame.
-* When we return from the call frame the subslice must be empty.
+Call frames enforce two rules:
+* Instructions cannot access values outside their current call frame.
+* When returning from a call frame, its slice must be empty.
 
-If any these two conditions aren't maintained, the virtual machine will error.
+If either condition is violated, the virtual machine halts with an error.
 
-Call frames fill two purposes. The subslice provides a well-defined variable
-region. Stack-relative operations like `copy 0` are always defined relative to
-the top of their call frame. Where `copy 0` would mean "copy from offset 0 of
-the current stack frame".
+Call frames serve two purposes. First, they give every function a clean local
+address space: stack-relative instructions like `copy 0` always index from the
+base of the current call frame.
 
-They also provide a cheap security mechanism against *miscompilations*. This
-might be made optional in the future once Rune is more stable, but for now it's
-helpful to detect errors early and protect the user against bad instructions.
-But don't mistake it for perfect security. Like [stack protection] which is
-common in modern operating systems, the mechanism can be circumvented by
-malicious code. 
+Second, they act as a guardrail against compiler bugs by catching mismatched
+stack pushes or pops early. Like [stack protection] in operating systems, this
+is a helpful defense-in-depth check rather than a complete security boundary on
+its own.
 
 [stack protection]: https://en.wikipedia.org/wiki/Buffer_overflow_protection
 
-To look close at the mechanism, let's trace the following program:
+To look closely at how call frames work, let's trace this program:
 
 ```rune
 {{#include ../../scripts/book/the_stack/call_and_add.rn}}
@@ -115,7 +112,7 @@ call frame.
 
 Let's have a look at what happens when we `return`:
 
-```
+```text
     1+0 = 1
     1+1 = 2
     1+2 = 3
@@ -127,7 +124,6 @@ Let's have a look at what happens when we `return`:
     0+1 = 3
 ```
 
-We call the `clean 2` instruction, which tells the vm to preserve the top of the
-stack (`1+2`), and clean two items below it, leaving us with `3`. We then
-`return`, which jumps us back to `frame 0`, which now has `0+0` visible *and*
-our return value at `0+1`.
+The `clean 2` instruction tells the VM to keep the value on top of the stack
+(`1+2`) and remove the two items below it, leaving `3`. Then `return` restores
+`frame 0`, which now has `0+0` visible *and* the return value at `0+1`.

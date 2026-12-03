@@ -1,13 +1,11 @@
 # Generators
 
-Generators are a convenient method for constructing functions which are capable
-of suspending themselves and their state.
+A generator is a function that can pause its execution with `yield`, keep its
+local state, and resume where it left off the next time it is asked for a value.
 
-The simplest use case for generators is to create a kind of iterator, whose
-state is stored in the generator function.
-
-With this, we can create a fairly efficient generator to build fibonacci
-numbers.
+The most common use for generators is writing an iterator whose state lives in
+ordinary local variables. For example, here is a generator that produces
+Fibonacci numbers:
 
 ```rune
 {{#include ../../scripts/book/generators/fib_generator.rn}}
@@ -32,12 +30,11 @@ $> cargo run -- run scripts/book/generators/fib_generator.rn
 
 ## Advanced generators with `GeneratorState`
 
-Generators internally are a bit more complex than that.
-The `next` function simply slates over some of that complexity to make simple
-things easier to do.
+Internally, generators support two-way communication. The `next` method hides
+some of that detail for simple iteration.
 
-The first thing to know is that `yield` itself can actually *produce* a value,
-allowing the calling procedure to send values to the generator.
+First, `yield` is an expression: the caller can pass a value into `resume`, and
+that value becomes the result of `yield` inside the generator:
 
 ```rune
 {{#include ../../scripts/book/generators/send_values.rn}}
@@ -49,12 +46,11 @@ $> cargo run -- run scripts/book/generators/send_values.rn
 (1, 2, 3)
 ```
 
-But wait, what happened to the first value we sent, `1`?
+Why was the first value we sent (`1`) not printed?
 
-Well, generators don't run immediately, they need to be "warmed up" by calling
-resume once.
-At that point it runs the block prior to the first yield, we can see this by
-instrumenting our code a little.
+Generators do not start running until `resume` is called for the first time.
+That initial call runs the code up to the first `yield` (so the argument passed
+to it has nowhere to be received). We can see this by printing progress messages:
 
 ```rune
 {{#include ../../scripts/book/generators/bootup.rn}}
@@ -71,12 +67,10 @@ waiting for value...
 waiting for value...
 ```
 
-Ok, so we understand how to *send* values into a generator.
-But how do we *receive* them?
-
-This adds a bit of complexity, since we need to pull out `GeneratorState`.
-This enum has two variants: `Yielded` and `Complete`, and represents all the
-possible states a generator can suspend itself into.
+Now we know how to *send* values into a generator. To inspect both yielded
+values and the final return value, use `GeneratorState`. This enum has two
+variants — `Yielded` and `Complete` — representing every state a generator can
+pause in:
 
 ```rune
 {{#include ../../scripts/book/generators/states.rn}}

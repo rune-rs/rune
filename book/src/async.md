@@ -1,15 +1,13 @@
 # Asynchronous programming
 
-Rune has first class support for Rust-like asynchronous programming.
-In this section we'll be briefly covering what asynchronous programming is, and
-how it applies to Rune as a dynamic programming language.
+Rune has built-in support for Rust-style asynchronous programming (`async`,
+`.await`, and `select`). This chapter introduces how async code works in Rune.
 
-## What is it?
+## What is asynchronous programming?
 
-Asynchronous code allows us to run multiple tasks concurrently, and work with
-the result of those tasks.
-
-A typical example would be if we want to perform multiple HTTP requests at once:
+Asynchronous code lets a program make progress on multiple waiting tasks
+concurrently — for example, sending two HTTP requests at the same time instead
+of waiting for the first to finish before starting the second:
 
 ```rune
 {{#include ../../scripts/book/async/async_http.rn}}
@@ -26,11 +24,11 @@ at the same time and we collect the result.
 
 ## `select` blocks
 
-A fundamental construct of async programming in Rune is the `select` block.
-It enables us to wait on a set of futures at the same time.
+A `select` block waits on several *futures* (values representing asynchronous
+work that will finish later) at the same time and runs the branch for whichever
+completes first.
 
-A simple example of this is if we were to implement a simple request with a
-timeout:
+For example, here is an HTTP request paired with a timeout:
 
 ```rune
 {{#include ../../scripts/book/async/async_http_timeout.rn}}
@@ -42,21 +40,18 @@ $> cargo run -- run scripts/book/async/async_http_timeout.rn
 Request timed out!
 ```
 
-But wait, this is taking three seconds. We're not running the requests
-concurrently any longer!
+Notice, though, that this takes three seconds: while each request races its own
+timeout concurrently, the `request` function itself runs one request at a time.
 
-Well, while the request and the *timeout* is run concurrently, the `request`
-function is run one at-a-time.
-
-To fix this we need two new things: `async` functions and `.await`.
+To run both requests concurrently, we need `async` functions and `.await`.
 
 ## `async` functions
 
-`async` functions are just like regular functions, except that when called they
-produce a `Future`.
+An `async` function behaves like a regular function except that calling it
+returns a `Future` instead of running immediately to completion.
 
-In order to get the result of this `Future` it must be `.await`ed. And `.await`
-is only permitted inside of `async` functions and closures.
+To get the result of a `Future`, call `.await` on it. `.await` is only allowed
+inside `async` functions, `async` closures, and `async` blocks:
 
 ```rune
 {{#include ../../scripts/book/async/async_http_concurrent.rn}}

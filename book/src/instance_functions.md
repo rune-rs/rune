@@ -1,12 +1,12 @@
 # Instance functions
 
-Instance functions are functions that are associated to a specific type of
-variable. When called they take the form `value.foo()`, where the *instance*
-is the first part `value`. And the *instance function* is `foo()`.
+Instance functions are methods associated with a specific type. You call them
+with dot syntax, `value.foo()`, where `value` is the *instance* and `foo` is the
+*instance function*.
 
-These are a bit special in Rune. Since Rune is a dynamic programming language we
-can't tell at compile time which instance any specific `value` can be. So
-instance functions must be looked up at runtime.
+Because Rune is dynamically typed, the compiler does not know the concrete type
+of `value` ahead of time. Instead, instance functions are looked up by type at
+runtime:
 
 ```rune
 {{#include ../../scripts/book/instance_functions/missing_instance_fn.rn}}
@@ -28,16 +28,17 @@ scripts/book/instance_functions/missing_instance_fn.rn:10:1:
 foo.bar();
 ```
 
-> Note: The error is currently a bit nondescript. But in the future we will be
-> able to provide better diagnostics by adding debug information.
+> Note: When debug information is available, the error includes the function's
+> name alongside its hash.
 
-What you're seeing above are type and function hashes. These uniquely identify
-the item in the virtual machine and is the result of a deterministic computation
-based on its item. So the hash for the item `Foo::new` will always be the same.
+The hexadecimal value in the error is a *function hash*. Hashes uniquely
+identify types and functions inside the virtual machine and are computed
+deterministically from an item's path, so the hash for `Foo::new` is always the
+same.
 
-In Rust, we can calculate this hash using the `Hash::type_hash` method:
+In Rust, you can compute a type hash with `Hash::type_hash`:
 
-```rune
+```rust,noplaypen
 {{#include ../../examples/examples/function_hash.rs}}
 ```
 
@@ -69,6 +70,6 @@ output: 11
 For more examples on how modules can be used you can have a look at the source
 for the [`rune-modules`] crate.
 
-[`Module::associated_function`]: https://docs.rs/rune/0/rune/struct.Module.html#method.associated_function
-[`Module::ty`]: https://docs.rs/rune/0/rune/struct.Module.html#method.ty
+[`Module::associated_function`]: https://docs.rs/rune/latest/rune/struct.Module.html#method.associated_function
+[`Module::ty`]: https://docs.rs/rune/latest/rune/struct.Module.html#method.ty
 [`rune-modules`]: https://github.com/rune-rs/rune/tree/main/crates/rune-modules

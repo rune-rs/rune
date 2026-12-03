@@ -1,41 +1,37 @@
 # Compiler guide
 
-This is intended to be a guide into the compiler architecture for Rune for
-people who want to hack on it.
+This guide gives an overview of Rune's compiler architecture for contributors
+and readers curious about how scripts become VM instructions.
 
-> **Rune is in heavy development** and this section is likely to change a lot.
+> Note: Compiler internals evolve over time, so check the linked source files
+> for the latest structure.
 
-Compiling a rune program involves the following stages:
+Compiling a Rune program involves the following stages:
 
-* Queue the initial source files specified by [`Source::insert`].
+* Queue the initial source files added through [`Sources::insert`].
 * **Indexing and macro expansion**, which processes tasks in the [`Worker`]
-  queue until it is empty. These are:
-  * `Task::LoadFile ` - Loads a single source into [`AST`] file and indexes it.
-  * `Task::ExpandUnitWildcard` - A deferred expansion of a wildcard import. This
-    must happen after indexing because macros might expand into imports.
-* **Compilation** which processes a queue of items to be compiled and assembled.
+  queue until it is empty, including loading source files into the [`AST`],
+  indexing their items, and expanding deferred wildcard imports (which must
+  happen after indexing because macros can expand into imports).
+* **Compilation**, which processes a queue of items to be compiled and assembled
+  into VM instructions.
 
 ## Indexing
 
-Indexing is primarily handled through the [`Index`] trait, which are
-implemented for the type being indexed with the helper of the [`Indexer`].
-
-This walks through the [`AST`] to be indexed and construct [components] into an
-item path for every:
-* Functions, which adds components named after the function. `fn foo` would add
-  `foo`.
-* Closures, blocks, and nested functions, which adds an id component, like `$10`
-  where the number depends on how many sibling components there are. These are
-  effectively anonymous, and can't be referenced through the language directly.
+Indexing walks the [`AST`] with the [`Indexer`] and constructs [components] of
+an item path for each definition:
+* Named functions add their identifier (for example, `fn foo` adds `foo`).
+* Closures, blocks, and nested items add an anonymous id component such as `$0`,
+  numbered per enclosing scope. These are anonymous and cannot be named directly
+  from Rune code.
 
 ## Compilation
 
-The compilation stage processed the entire [`AST`] of every function that is
-queued to be compiled and generates a sequence of instructions for them through
-implementations of the [`Assemble`] trait.
+The compilation stage processes the [`AST`] of each queued function and emits a
+sequence of VM instructions through the [assembler].
 
-This stage uses the [`Query`] system to look up metadata about external items,
-and any external item queried for is subsequently queued up to be built.
+During compilation, the [`Query`] system looks up metadata for referenced items,
+and any local item queried for is automatically queued to be built.
 
 Consider the following unit:
 
@@ -69,34 +65,21 @@ instructions to emit can be made locally.
 > optimizations. But it's definitely true for naive (and therefore fast!) code
 > generation.
 
-While compiling we keep track of the following state in the [`Compiler`]
+While compiling, the [`Compiler`] tracks the following state:
 
-The source file and id that we are compiling for and global storage used for
-macro-generated identifiers and literals. This is used to resolve values from
-the AST through the corresponding [`Resolve`] implementation. An example of this
-is the [`Resolve` implementation of `LitStr`].
+* The current source file and ID, along with storage for macro-generated
+  identifiers and literals. Values are resolved from the AST through [`Resolve`]
+  (for example, the [`Resolve` implementation of `LitStr`]).
+* Local variables through [`Scopes`]. Each block introduces a new scope, and
+  each named variable maps to a slot relative to the current [call
+  frame](./call_frames.md).
+* Enclosing loops through [`Loops`], a stack tracking each active loop's exit
+  label and the locals to clean up on [`break`].
 
-We keep track of local variables using [`Scopes`]. Each block creates a new
-scope of local variables, and this is simply a number that is incremented each
-time a variable is allocated. These can either be named or anonymous. Each named
-variable is associated with an offset relative to the current [call
-frame](./call_frames.md) that can be looked up when a variable needs to be used.
-
-We maintain information on loops we're through [`Loops`]. This is a stack that
-contains every loop we are nested in, information on the label in which the loop
-terminates, and locals that would have to be cleaned up in case we encounter a
-[`break` expression].
-
-There are a couple more traits which are interesting during compilation:
-* `AssembleConst` - used for assembling constants.
-* `AssembleFn` - used for assembling the content of functions.
-* `AssembleClosure` - used for assembling closures.
-
-Let's look closer at how closures are assembled through AssembleClosure. Once a
-closure is queried for, it is queued up to be built by the query system. The
-closure procedure would be compiled and inserted into the unit separately at a
-given item (like `main::$0::$0`). And when we invoke the closure, we assemble a
-*call* to this procedure.
+Once a closure is queried for, it is queued to be built by the query system. The
+closure body is compiled into the unit under its own item path (such as
+`main::$0::$0`), and evaluating the closure expression loads a handle to that
+function.
 
 We can see this call by dumping all the dynamic functions in the following
 script:
@@ -124,22 +107,19 @@ fn main::$0::$0() (0xbef6d5f6276cd45e):
 0x1c69d5964e831fc1 = main()
 ```
 
-A function pointer is pushed on the stack `load-fn 0xca35663d3c51a903`, then
-copied and called with zero arguments.
+A function pointer is pushed onto the stack with `load-fn`, copied, and called
+with zero arguments.
 
-[`Assemble`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compiling/assemble/mod.rs
+[assembler]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compile/v2/assemble.rs
 [`AST`]: https://github.com/rune-rs/rune/tree/main/crates/rune/src/ast
-[`break` expression]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compiling/assemble/expr_break.rs
-[`closure` expression]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compiling/assemble/expr_closure.rs
-[`Compiler`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compiling/compiler.rs
-[`Index`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/indexing/index.rs
-[`Indexer`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/indexing/index.rs
-[`Items`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/shared/items.rs
-[`Loops`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compiling/loops.rs
-[`Query`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/query.rs
+[`break`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compile/v2/breaks.rs
+[`Compiler`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compile/v2/mod.rs
+[`Indexer`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/indexing/indexer.rs
+[`Loops`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compile/v2/breaks.rs
+[`Query`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/query/query.rs
 [`Resolve` implementation of `LitStr`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/ast/lit_str.rs
 [`Resolve`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/parse/resolve.rs
-[`Scopes`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compiling/scopes.rs
-[`Source::insert`]: https://docs.rs/rune/0/rune/struct.Source.html#method.insert
-[`Worker`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/worker.rs
+[`Scopes`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/compile/v2/scopes.rs
+[`Sources::insert`]: https://docs.rs/rune/latest/rune/struct.Sources.html#method.insert
+[`Worker`]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/worker/mod.rs
 [components]: https://github.com/rune-rs/rune/blob/main/crates/rune/src/item.rs

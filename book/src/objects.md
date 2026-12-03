@@ -1,7 +1,6 @@
 # Objects
 
-Objects are anonymous maps, which support defining and using arbitrary string
-keys.
+Objects are anonymous key-value maps with string keys, written with `#{ ... }`:
 
 ```rune
 {{#include ../../scripts/book/objects/objects.rn}}
@@ -16,11 +15,8 @@ key did not exist
 ("second", 42)
 ```
 
-These are useful because they allow their data to be specified dynamically,
-which is exactly the same use case as storing unknown JSON.
-
-One of the biggest motivations for Rune to have anonymous objects is so that
-we can natively handle data with unknown structure.
+Because an object's keys are decided at runtime, objects work naturally for
+unstructured data such as JSON:
 
 ```rune
 {{#include ../../scripts/book/objects/json.rn}}
@@ -38,9 +34,8 @@ cba225dad143779a0a9543cfb05cde9710083af5
 
 ## Using objects from Rust
 
-Objects are represented externally as the [`Object`] type alias. The keys are
-always strings, but its value must be specified as the sole type parameter.
-Note that the dynamic [`Value`] can be used if the type is unknown.
+Objects are represented in Rust by the [`Object`] struct, which maps string keys
+to dynamic [`Value`]s:
 
 ```rust,noplaypen
 {{#include ../../examples/examples/object.rs}}
@@ -52,5 +47,5 @@ $> cargo run --example object
 Some("World")
 ```
 
-[`Object`]: https://docs.rs/rune/0/rune/type.Object.html
-[`Value`]: https://docs.rs/rune/0/rune/enum.Value.html
+[`Object`]: https://docs.rs/rune/latest/rune/runtime/struct.Object.html
+[`Value`]: https://docs.rs/rune/latest/rune/runtime/struct.Value.html

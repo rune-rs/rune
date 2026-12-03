@@ -400,7 +400,7 @@ fn Home() -> Html {
                 <h1 class="hero-title">{&hero.headline}</h1>
                 <p class="hero-lead">{raw(&hero.lead)}</p>
                 <div class="cluster">
-                    <Link<Route> to={Route::Playground} classes="button primary large">{icons::play()}{"Try it now"}</Link<Route>>
+                    <Link<Route> to={Route::Playground} classes="button primary large">{icons::play()}{"Try the playground"}</Link<Route>>
                     <a class="button large" href={links.book.clone()}>{icons::book()}{"Read the book"}</a>
                 </div>
                 <Install command={hero.install.clone()} />
@@ -409,7 +409,7 @@ fn Home() -> Html {
                 <div class="window-bar">
                     <span class="window-dots" aria-hidden="true"><span /><span /><span /></span>
                     <span class="window-title">{&hero.file}</span>
-                    <span class="window-hint">{"Edit me"}</span>
+                    <span class="window-hint">{"Edit to run"}</span>
                 </div>
                 <Editor ..hero.editor.clone() />
             </div>
@@ -417,8 +417,8 @@ fn Home() -> Html {
 
         <section class="section">
             <header class="section-head">
-                <p class="eyebrow">{"Why Rune"}</p>
-                <h2 class="section-title">{"Everything you want from a scripting language. Nothing you have to fight."}</h2>
+                <p class="eyebrow">{"Overview"}</p>
+                <h2 class="section-title">{"Designed for embedding in Rust applications."}</h2>
             </header>
             <div class="grid">{for features}</div>
         </section>
@@ -426,8 +426,8 @@ fn Home() -> Html {
         <section class="section">
             <header class="section-head">
                 <p class="eyebrow">{"Live examples"}</p>
-                <h2 class="section-title">{"Don't take our word for it. Run it."}</h2>
-                <p class="section-lead">{"Every example below compiles and runs right here in your browser, on the same virtual machine you would embed. Change anything you like."}</p>
+                <h2 class="section-title">{"Try the language in your browser."}</h2>
+                <p class="section-lead">{"Every example below compiles and runs in your browser on the same virtual machine you embed in Rust. Edit any snippet to see how it behaves."}</p>
             </header>
             <Examples examples={home.examples.clone()} />
         </section>

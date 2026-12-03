@@ -22,7 +22,7 @@ impl Point {
 }
 ```
 
-Functions have no bodies, and unlike in an ordinary source arguments, return
+Functions have no bodies, and unlike in an ordinary source, arguments, return
 values and fields may carry types. Anything which is not a declaration - a
 function body, a constant, a statement, a macro call - is reported where it was
 written.

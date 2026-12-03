@@ -1,12 +1,10 @@
 # Pattern matching
 
-In this section we will be discussing *Pattern Matching*.
+Pattern matching checks a value's type and structure in one step, and can
+*destructure* it — pulling inner fields or elements straight into local
+variables.
 
-Pattern matching is a flexible mechanism that allows for validating the
-structure and type of the argument, while also destructuring it to give easy
-access to what you need.
-
-Below are some examples of its common uses to match on branch conditions:
+Here is a `match` expression handling several different types and shapes:
 
 ```rune
 {{#include ../../scripts/book/pattern_matching/big_match.rn}}
@@ -25,41 +23,36 @@ We will be covering each of these variants in detail in the coming sections.
 
 ## Patterns
 
-Things that can be matched over are called *patterns*, and there's a fairly
-large number of them. In this section we'll try to document the most common
-ones.
+The shapes you match against are called *patterns*. Here are the most common
+kinds:
 
-Patterns that can be matched over are the following:
+* A unit: `()`.
+* A boolean: `true` or `false`.
+* A byte: `b'a'` or `b'\x10'`.
+* A character: `'a'` or `'あ'`.
+* An integer: `42`.
+* A string: `"Steven Universe"`.
+* A vector: `[1, _, ..]`, or the empty vector `[]`. Each element is itself a
+  pattern.
+* A tuple: `("Steven Universe", _, 42)`. Each element is itself a pattern.
+* An object: `#{"name": "Steven Universe", "age": _}`, or the empty object
+  `#{}`. Each field value is itself a pattern.
 
-* A unit, simply `()`.
-* A boolean value, like `true` or `false`.
-* A byte, like `b'a'` or `b'\x10'`.
-* A character, like `'a'` or `'あ'`.
-* An integer, like `42`.
-* A string, like `"Steven Universe"`.
-* A vector, like the numbers `[1, _, ..]`, or simply the empty vector `[]`. The
-  values in the vectors are patterns themselves.
-* A tuple, like `("Steven Universe", _, 42)`. The values in the tuple are
-  patterns themselves.
-* An object, like the numbers `{"name": "Steven Universe", "age": _}`, or the
-  empty `{}`. The values in the object are patterns themselves.
-
-Structs can be matched over by prefixing the match with their name:
+Structs can be matched by prefixing the pattern with the struct's name:
 * A unit struct: `Foo`.
 * A tuple struct: `Foo(1, _)`.
-* An object struct: `Foo { bar: 1, .. }`.
+* A named-field struct: `Foo { bar: 1, .. }`.
 
-Similarly, variants in an enum can be matched over as well in the same way:
+Enum variants work the same way:
 * A unit variant: `Foo::Variant`.
 * A tuple variant: `Foo::Variant(1, _)`.
-* An object variant: `Foo::Variant { bar: 1, .. }`.
+* A named-field variant: `Foo::Variant { bar: 1, .. }`.
 
-Patterns can be almost *any* combination of the above. Even `{"items": ["Sword",
-"Bow", "Axe"]}` is a pattern that can be matched over.
+Patterns compose freely — for example, `#{"items": ["Sword", "Bow", "Axe"]}`
+matches an object whose `"items"` field is that three-element vector.
 
-Anything that qualifies as a collection can have `..` as a suffix to match the
-case that there are extra fields or values which are not covered in the pattern.
-This is called a *rest pattern*.
+Collection and struct patterns can end with `..` (a *rest pattern*) to match
+even when additional elements or fields are present:
 
 ```rune
 {{#include ../../scripts/book/pattern_matching/rest_pattern.rn}}
@@ -100,9 +93,9 @@ Second item in vector is 2.
 
 Here are some more examples:
 
-* `[_, a, b]` which will ignore the first value in the vector, but then bind the
-  second and third as `a` and `b`.
-* `{"name": name}` will bind the value `name` out of the specified object.
+* `[_, a, b]` ignores the first element of the vector and binds the second and
+  third to `a` and `b`.
+* `#{"name": name}` binds the `"name"` field of an object to `name`.
 
 ```rune
 {{#include ../../scripts/book/pattern_matching/fast_cars.rn}}

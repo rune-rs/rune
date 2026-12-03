@@ -1,24 +1,22 @@
 # External types
 
-When a type is declared outside of Rune it is said to be *external*. External
-types are declared when setting up native modules. And Rune allows various
-levels of integration with the language.
+Types defined in Rust and registered through a native module are called
+*external types*. Rune lets you choose how much of an external type to expose
+to scripts.
 
-On the simplest level an external type is entirely opaque. Rune knows nothing
-about it except that it is a value bound to a variable.
+At the simplest level, an external type is completely opaque: Rune scripts can
+hold and pass values of that type, but cannot inspect their fields.
 
-Below is the most simple example of an external type. It's implemented by
-deriving [Any] which can do a lot of heavy lifting for us.
+Here is a minimal external type using the [`Any`] derive macro:
 
 ```rust,noplaypen
 {{#include ../../examples/examples/simple_external.rs}}
 ```
 
-This type isn't particularly useful. Attempting to access a field on `external`
-would simply error. We have to instruct Rune how the field is accessed.
+With that definition, attempting to read a field on `external` fails at runtime
+because no fields have been exposed yet.
 
-Luckily [Any] allows us to easily do that by marking the fields we want to make
-accessible to Rune with `#[rune(get)]`.
+To let scripts read a field, annotate it with `#[rune(get)]`:
 
 ```rust,noplaypen
 #[derive(Debug, Any)]
@@ -28,7 +26,7 @@ struct External {
 }
 ```
 
-With our newfound power we can now read `external.value`.
+Scripts can now read `external.value`:
 
 ```rune
 pub fn main(external) {
@@ -36,8 +34,7 @@ pub fn main(external) {
 }
 ```
 
-Setting the value is similarly simple. We simply mark the field with
-`#[rune(set)]`.
+To allow writes as well, add `#[rune(set)]`:
 
 ```rust,noplaypen
 #[derive(Debug, Any)]
@@ -58,10 +55,9 @@ pub fn main(external) {
 > Note: See the section about [Field Functions](./field_functions.md) for a
 > complete reference of the available attributes.
 
-# External enums
+## External enums
 
-Enums have a few more tricks that we need to cover. We want to be able to
-*pattern match* and *construct* external enums.
+External enums can also be *pattern matched* and *constructed* from Rune.
 
 There are three kinds of variants in an enum:
 * Unit variants which have no fields. E.g. `External::Unit`.
@@ -118,7 +114,7 @@ pub fn main(external) {
     match external {
         External::First(a) => a,
         External::Second(b) => b,
-        External::Third { c } => b,
+        External::Third { c } => c,
     }
 }
 ```
@@ -156,4 +152,4 @@ able to *specify* what the values of all fields are? The answer is that all
 fields must be visible. Alternatively we can declare another constructor as an
 associated function. The same way we'd do it in Rust.
 
-[Any]: https://docs.rs/rune/latest/rune/derive.Any.html
+[`Any`]: https://docs.rs/rune/latest/rune/derive.Any.html

@@ -19,23 +19,21 @@ let unit: Arc<Unit> = /* todo */;
 let context: Arc<RuntimeContext> = /* todo */;
 
 std::thread::spawn(move || {
-    let mut vm = Vm::new(unit, context);
+    let mut vm = Vm::new(context, unit);
     let value = vm.call(["function"], (42,))?;
     Ok(())
 });
 ```
 
-> Virtual machines do allocate memory. To avoide this overhead you'd have to
-> employ more advanced techniques, such as storing virtual machines in a pool or
-> [thread locals]. Once a machine has been acquired the `Unit` and
-> `RuntimeContext` associated with it can be swapped out to the ones you need
-> using [`Vm::unit_mut`] and [`Vm::context_mut`] respectively.
+> Virtual machines allocate stack memory when created. To avoid allocating a new
+> `Vm` on every call, store virtual machines in a pool or [thread locals]. Once
+> a machine is acquired, you can swap its `Unit` and `RuntimeContext` with
+> [`Vm::unit_mut`] and [`Vm::context_mut`].
 
-Using [`Vm::send_execute`] is a way to assert that a given execution is thread
-safe. And allows you to use Rune in asynchronous multithreaded environments,
-such as Tokio. This is achieved by ensuring that all captured arguments are
-[`ConstValue`]'s, which in contrast to [`Value`]'s are guaranteed to be
-thread-safe:
+[`Vm::send_execute`] checks that an execution is safe to send across threads,
+which lets you spawn Rune futures on multithreaded async runtimes such as Tokio.
+It does this by requiring captured arguments to be [`ConstValue`]s, which —
+unlike [`Value`]s — are thread-safe:
 
 ```rust
 {{#include ../../examples/examples/tokio_spawn.rs}}
@@ -44,7 +42,7 @@ thread-safe:
 ## Statics across threads
 
 [Static storage](./statics.md) follows the same rule as the [`Vm`]: a
-[`Globals`] holds [`Value`]'s, so it cannot be shared between threads. It is
+[`Globals`] holds [`Value`]s, so it cannot be shared between threads. It is
 built per machine, alongside the machine, out of the shared [`Unit`]:
 
 ```rust
@@ -86,11 +84,10 @@ $> cargo run --example statics_threads
 total: 4000
 ```
 
-Finally [`Function::into_sync`] exists to coerce a function into a
-[`SyncFunction`], which is a thread-safe variant of a regular [`Function`]. This
-is a fallible operation since all values which are captured in the function-type
-in case its a closure has to be coerced to [`ConstValue`]. If this is not the
-case, the conversion will fail.
+Finally, [`Function::into_sync`] converts a [`Function`] into a
+[`SyncFunction`], a thread-safe variant that can be sent across threads. The
+conversion is fallible: if the function is a closure, every value it captured
+must be convertible to a [`ConstValue`], or the conversion fails.
 
 [`ConstValue`]: https://docs.rs/rune/latest/rune/runtime/struct.ConstValue.html
 [`Globals`]: https://docs.rs/rune/latest/rune/runtime/struct.Globals.html

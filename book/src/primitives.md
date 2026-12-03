@@ -1,22 +1,21 @@
-# Primitive and reference types
+# Primitives and references
 
-Primitives are values stored immediately on the stack. In Rust terminology,
-these types are `Copy`, so reassigning them to different values will create
-distinct *copies* of the underlying value.
+Primitive values are stored directly on the stack. In Rust terminology, these
+types are `Copy`: assigning a primitive to another variable creates an
+independent copy of the value.
 
-The primitives available in Rune are:
+Rune's primitive types are:
 
 * The unit `()`.
-* Booleans, `true` and `false`.
-* Bytes, like `b'\xff'`.
-* Characters, like `'今'`. Which are 4 byte wide characters.
-* Integers, like `42`. Which are 64-bit signed integers.
-* Floats, like `3.1418`. Which are 64-bit floating point numbers.
-* Static strings, like `"Hello World"`.
+* Booleans: `true` and `false`.
+* Bytes: `b'\xff'`.
+* Characters: `'今'` (4-byte Unicode scalar values).
+* Integers: `42` (64-bit signed integers, `i64`).
+* Floats: `3.1418` (64-bit floating-point numbers, `f64`).
+* Static strings: string literals like `"Hello World"`.
 * Type hashes.
 
-You can see that these bytes are `Copy` when assigning them to a different
-variable, because a separate copy of the value will be used automatically.
+Because primitives are `Copy`, changing one variable leaves any copy unchanged:
 
 ```rune
 {{#include ../../scripts/book/primitives/copy.rn}}
@@ -28,9 +27,9 @@ $> cargo run -- run scripts/book/primitives/copy.rn
 1
 ```
 
-Other types like *strings* are stored by reference. Assigning them to a
-different variable will only *copy their reference*, but they still point to the
-same underlying data.
+Heap-allocated types — such as mutable `String` values, vectors, objects, and
+structs — are stored by reference. Assigning one to another variable copies the
+reference, so both variables point to the same underlying data:
 
 ```rune
 {{#include ../../scripts/book/primitives/primitives.rn}}

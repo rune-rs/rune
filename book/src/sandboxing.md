@@ -1,32 +1,36 @@
 # Sandboxing
 
-Rune is capable of enforcing the following types of limitations:
-* Memory limiting, where you specify the maxium amount of memory that Rune may
-  use either during compilation or execution.
-* Instruction budgeting, where you can specify how many instructions the virtual
-  machine is permitted to execute.
+Rune lets a host bound what a script can consume during compilation and
+execution:
+
+* **Instruction budgets:** cap how many VM instructions (and cooperating native
+  loop steps) a script may execute.
+* **Memory limits:** cap how much memory Rune's allocator may reserve while
+  compiling or running a script.
+* **Compiler limits:** cap nesting depth, macro expansion depth, and constant
+  evaluation work through `Options`.
+
+> Note: These safeguards are meant to move Rune toward running untrusted code,
+> but a limit only holds where the native functions your host exposes cooperate
+> with it. Vet any custom native functions before relying on these bounds.
 
 ## Instruction budgeting
 
-Instruction budgeting is performed using the [`with` function] in the
-`rune::budget` module.
+Instruction budgeting is configured with [`budget::with`] in
+`rune::runtime::budget`.
 
-The `with` function is capable of wrapping functions and futures. When wrapping
-a future it ensures that the budget is suspended appropriately with the
-execution of the future.
+`budget::with` wraps both synchronous closures and futures. When wrapping a
+future, the budget is suspended and restored automatically as the future is
+polled.
 
-Budgeting is only performed on a per-instruction basis in the virtual machine.
-What exactly constitutes an instruction might be a bit vague. But important to
-note is that without explicit co-operation from native functions the budget
-cannot be enforced. So care must be taken with the native functions that you
-provide to Rune to ensure that the limits you impose cannot be circumvented.
-
-[`with` function]: https://docs.rs/rune/latest/rune/runtime/budget/fn.with.html
+The virtual machine consumes one permit per instruction, and Rune's built-in
+native loops draw from the same budget. Custom native functions that loop must
+also take permits from `rune::runtime::budget`; otherwise a host cannot
+interrupt them.
 
 ## Memory limiting
 
-Memory limiting is performed using the [`with` function] in the
-`rune::alloc::limit` module.
+Memory limiting is configured with [`limit::with`] in `rune::alloc::limit`:
 
 ```rust
 use rune::alloc::prelude::*;
@@ -46,17 +50,15 @@ let sum = f.call()?;
 assert_eq!(sum, 32640);
 ```
 
-In order for memory limiting to work as intended, you're may only use the
-collections provided in the [`rune::alloc`] module. These contain forks of
-popular collections such as [`std::collections`] and [`hashbrown`].
+For memory limiting to apply, allocations must go through the fallible
+collections in [`rune::alloc`] (forks of [`std::collections`] and
+[`hashbrown`]). Standard library collections bypass this limit.
 
-The `with` function is capable of wrapping [functions] and [futures]. When
-wrapping a future it ensures that the limit is suspended appropriately with the
-execution of the future.
+Like `budget::with`, `limit::with` wraps both synchronous closures and futures,
+suspending and restoring the limit across `.await` points.
 
-[`with` function]: https://docs.rs/rune/latest/rune/alloc/limit/fn.with.html
+[`budget::with`]: https://docs.rs/rune/latest/rune/runtime/budget/fn.with.html
+[`limit::with`]: https://docs.rs/rune/latest/rune/alloc/limit/fn.with.html
 [`rune::alloc`]: https://docs.rs/rune/latest/rune/alloc/index.html
 [`std::collections`]: https://doc.rust-lang.org/std/collections/index.html
-[`hashbrown`]: docs.rs/hashbrown
-[functions]: 
-[futures]: 
+[`hashbrown`]: https://docs.rs/hashbrown

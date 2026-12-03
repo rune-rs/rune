@@ -1,19 +1,12 @@
 # Closures
 
-We've gone over functions before, and while incredibly useful there's a few more
-tricks worth mentioning.
-
-We'll also be talking about closures, an anonymous function with the ability to
-*close over* its environment, allowing the function to use and manipulate things
-from its environment.
+In addition to named functions, Rune supports function pointers and *closures* —
+anonymous functions that can capture variables from their surrounding scope.
 
 ## Function pointers
 
-Every function can be converted into a function pointer simply by referencing
-its name without calling it.
-
-This allows for some really neat tricks, like passing in a function which
-represents the operation you want another function to use.
+Any named function can be passed around as a value by referencing its name
+without calling it:
 
 ```rune
 {{#include ../../scripts/book/closures/function_pointers.rn}}
@@ -27,9 +20,8 @@ Result: -1
 
 ## Closures
 
-Closures are anonymous functions which closes over their environment.
-This means that they capture any variables used inside of the closure, allowing
-them to be used when the function is being called.
+Closures are anonymous functions that capture variables from the scope where
+they are defined, letting you use those variables whenever the closure is called:
 
 ```rune
 {{#include ../../scripts/book/closures/basic_closure.rn}}
@@ -44,14 +36,11 @@ Result: 3
 > Hint: Closures which do not capture their environment are *identical* in
 > representation to a function.
 
-# Functions outside of the Vm
+## Calling Rune functions from Rust
 
-Now things get *really* interesting.
-Runestick, the virtual machine driving Rune, has support for passing function
-pointers out of the virtual machine using the `Function` type.
-
-This allows you to write code that takes a function constructed in Rune, and use
-it for something else.
+Rune's virtual machine can also return function pointers and closures to Rust
+through the `Function` type, so host code can store and invoke callbacks written
+in Rune:
 
 ```rust,noplaypen
 {{#include ../../examples/examples/rune_function.rs}}
@@ -88,7 +77,7 @@ error: Variable moved
 Error: Failed to build rune sources (see diagnostics for details)
 ```
 
-> Moving indiscriminately applies to types which in principle could be copied
-> (like integers). We simply don't have the necessary type information available
-> right now to make that decision. If you know that the value can be copied and
-> you want to do so: assign it to a separate variable.
+> Note: Moving applies to all captured variables, including primitives that
+> could otherwise be copied (like integers), because Rune does not know their
+> types at compile time. If you still need a copy outside the closure, assign it
+> to a separate variable first.

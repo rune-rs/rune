@@ -1,18 +1,15 @@
 # Enums
 
-Rune has support for *enumerations*. These allow you to define a type with zero
-or more *variants*, where each variant can hold a distinct set of data.
+Rune supports *enumerations* (`enum`), which define a type with a fixed set of
+*variants*, each optionally carrying its own data.
 
-In a dynamic programming language enums might not seem quite as useful, but it's
-important for Rune to support them to have a level of feature parity with Rust.
-
-Even so, in this section we'll explore some cases where enums are useful.
+Enums are useful for modeling a closed set of states or choices, especially when
+paired with `match`.
 
 ## The `Option` enum
 
-Rune has native support for `Option`, the same enum available in Rust that
-allows you to represent data that can either be present with `Option::Some`, or
-absent with `Option::None`.
+Rune includes Rust's `Option` enum to represent a value that may be present
+(`Option::Some`) or absent (`Option::None`):
 
 ```rune
 {{#include ../../scripts/book/enums/count_numbers.rn}}
@@ -36,10 +33,6 @@ Count: 0
 Count: 1
 ```
 
-Using an `Option` allows us to easily model the scenario where we have an
-optional function parameter, with a default fallback value.
-
-In the next section we'll be looking into a control flow construct which gives
-`Option` superpowers.
-
-The try operator.
+Using `Option` makes optional parameters and fallback defaults explicit. The
+[Try operator](./try_operator.md) chapter shows how `?` makes working with
+`Option` and `Result` concise.

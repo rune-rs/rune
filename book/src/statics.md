@@ -210,7 +210,7 @@ override of either one.
 
 ## Statics and threads
 
-Static storage holds [`Value`]'s, so like the [`Vm`] itself it cannot be shared
+Static storage holds [`Value`]s, so like the [`Vm`] itself it cannot be shared
 across threads. Each thread builds its own [`Globals`] out of the shared
 [`Unit`]; see [Multithreading] for the general picture.
 

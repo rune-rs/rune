@@ -1,59 +1,53 @@
 # Drop order
 
-Rune implements the following rules when determining when a place should be
-dropped.
+Rune distinguishes between *places* (such as variables or fields that hold a
+reference) and *values* (the underlying data).
 
-Places are distinct from values, in that they refer to a place where a value is
-stored, not the value itself.
+Because non-primitive values are reference counted, multiple places can point to
+the same value:
 
-The distinction becomes apparent when we note that the same value can be
-referenced by multiple places:
-
-```
+```rune
 let a = 42;
 let b = a;
 ```
 
-Above, `b` is a distinct place that refers to the same value as `a`.
+Here, `b` is a distinct place holding a value. For reference-counted values,
+there are two ways a value can be dropped:
+* All places referencing it go out of scope.
+* The value is explicitly dropped with `drop(value)`.
 
-There are two ways for a value to be dropped:
- * All the places referencing go out of scope.
- * The value is explicitly dropped with `drop(value)`.
+Explicitly calling `drop` frees the value immediately. Attempting to read or
+write through any remaining place that still points to it produces a runtime
+error.
 
-The second variant causes the value to be dropped. Using any of the places
-referencing that value after it has been dropped will cause an error.
+## Variables
 
-#### Variables
-
-A variable declaration like this:
+A variable declaration defines a place:
 
 ```rune
 let var = 42;
 ```
 
-Defines a place called `var`.
-
-Once variables like these go out of scope, their place is dropped. However,
-dropping a place doesn't necessarily mean the value is dropped. This only
-happens when that is the last place referencing that variable.
+When a variable goes out of scope, its place is dropped. The underlying value is
+only dropped if that was the last place referencing it:
 
 ```rune
 let object = {
     let var = 42;
-    let object = #{ var };
+    #{ var }
 };
 
-// object can be used here and `var` is still live.
+// `object` can still be used here and `var` is still live.
 ```
 
-#### Temporaries
+## Temporaries
 
-Temporaries are constructed when evaluating any non-trivial expression, such as
-this:
+Temporary values are created when evaluating expressions such as:
 
 ```rune
 let var = [42, (), "hello"];
 ```
 
-The drop order for temporaries is not strictly defined and can be extended. But
-never beyond the block in which they are defined.
+The exact drop order for temporaries is not strictly specified and their
+lifetime may be extended, but never past the end of the block in which they are
+created.

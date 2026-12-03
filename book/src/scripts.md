@@ -1,21 +1,21 @@
-Rune can be run in a special mode called a "script" mode. This is the simplest
-way of using Rune.
+# Scripts
 
-This is intended to support what looks like inline execution of code, and is
-implemented to allow for evaluating expressions like `value + 40`.
+The simplest way to use Rune is *script mode*. Instead of defining a `main`
+function, a script contains top-level statements or a single expression — such as
+`value + 40` — that runs from start to finish.
 
-In order to run a program in script mode [`Options::script`] has to be set,
-any implicit arguments passed into the script must then be specified through
-[`Prepare::with_args`].
+When embedding Rune in Rust, enable script mode with [`Options::script`] and
+declare any top-level arguments the script expects with [`Build::with_args`]:
 
 ```rust,noplaypen
 {{#include ../../examples/examples/scripts.rs}}
 ```
 
-Behind the scenes script mode defines an unnamed function which can be addressed
-as `Hash::EMPTY`. The arguments that has to be passed into this function is
-defined through [`Prepare::with_args`]. These variables are *not* global
-variables. They are not addressible from other functions.
+Behind the scenes, script mode wraps the top-level code in an unnamed function
+identified by `Hash::EMPTY`. The arguments registered with [`Build::with_args`]
+become the parameters of that function. They are local to the script body, not
+global variables, so other functions defined in the file cannot read them
+directly.
 
 [`Options::script`]: https://docs.rs/rune/latest/rune/struct.Options.html#method.script
-[`Prepare::with_args`]: https://docs.rs/rune/latest/rune/struct.Build.html#method.with_args
+[`Build::with_args`]: https://docs.rs/rune/latest/rune/struct.Build.html#method.with_args

@@ -1,11 +1,9 @@
 # Template literals
 
-If you've been paying attention on previous sections you might have seen odd
-looking strings like `` `Hello ${name}` ``. These are called *template
-literals*, and allow you to conveniently build strings using variables from the
-environment.
+Template literals are strings wrapped in backticks, such as `` `Hello ${name}` ``,
+that interpolate variables and expressions directly into text.
 
-> Template literals are [a concept borrowed from EcmaScript].
+> Template literals are [borrowed from ECMAScript].
 
 ```rune
 {{#include ../../scripts/book/template_literals/basic_template.rn}}
@@ -16,17 +14,16 @@ $> cargo run -- run scripts/book/template_literals/basic_template.rn
 "I am 30 years old!"
 ```
 
-Template strings are accelerated by the Vm, each argument uses a *display
-protocol* and it can be very efficient to build complex strings out of it.
+The VM builds template strings directly using each interpolated value's *display
+protocol* (a hook that tells the VM how to format a type as text).
 
-[a concept borrowed from EcmaScript]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Template_literals
+[borrowed from ECMAScript]: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Template_literals
 
 ## The `DISPLAY_FMT` protocol
 
-The `DISPLAY_FMT` protocol is a function that can be implemented by any
-*external* type which allows it to be used in a template string.
-
-It expects a function with the signature `fn(&self, buf: &mut String) -> fmt::Result`.
+External Rust types can opt into template string formatting by implementing the
+`DISPLAY_FMT` protocol — a method with the signature
+`fn(&self, f: &mut Formatter) -> fmt::Result`:
 
 ```rust,noplaypen
 use rune::{ContextError, Module};
@@ -53,8 +50,8 @@ pub fn module() -> Result<Module, ContextError> {
 }
 ```
 
-This is what allows status codes to be formatted into template strings, any
-types which do not implement this protocol will fail to run.
+Types that do not implement `DISPLAY_FMT` produce a runtime error when used in a
+template literal:
 
 ```rune
 {{#include ../../scripts/book/template_literals/not_a_template.rn}}

@@ -1,7 +1,7 @@
 # Vectors
 
-A vector is a native data structure of Rune which is a dynamic list of values. A
-vector isn't typed, and can store *any* Rune values.
+A vector is a growable list of values. Because Rune is dynamically typed, a
+single vector can hold values of any type:
 
 ```rune
 {{#include ../../scripts/book/vectors/vectors.rn}}
@@ -55,4 +55,4 @@ $> cargo run --example vec_tuple
 ```
 
 [`Vec`]: https://doc.rust-lang.org/std/vec/struct.Vec.html
-[`VecTuple`]: https://docs.rs/rune/0/rune/struct.VecTuple.html
+[`VecTuple`]: https://docs.rs/rune/latest/rune/runtime/struct.VecTuple.html

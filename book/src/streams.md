@@ -1,10 +1,9 @@
 # Streams
 
-Streams are the asynchronous version of [Generators](./generators.md).
+Streams are the asynchronous counterpart to [Generators](./generators.md).
 
-They have almost identical `next` and `resume` functions, but each must be used
-with `.await`, and we are now allowed to use asynchronous functions inside of
-the generator.
+They expose the same `next` and `resume` methods, except that each call must be
+`.await`ed and the stream body can use asynchronous functions with `.await`:
 
 ```rune
 {{#include ../../scripts/book/streams/basic_stream.rn}}

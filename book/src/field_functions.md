@@ -1,11 +1,12 @@
 # Field functions
 
-Field functions are special operations which operate on fields. These are
-distinct from associated functions, because they are invoked by using the
-operation associated with the kind of the field function.
+Field functions let a Rust type control how Rune scripts read, write, and update
+its fields (for example `external.number += 1`). Unlike ordinary methods, they
+are triggered by field access and assignment operators rather than explicit
+method calls.
 
-The most common forms of fields functions are *getters* and *setters*, which are
-defined through the [`Protocol::GET`] and [`Protocol::SET`] protocols.
+The most common field functions are *getters* and *setters*, backed by the
+[`Protocol::GET`] and [`Protocol::SET`] protocols.
 
 The `Any` derive can also generate default implementations of these through
 various `#[rune(...)]` attributes:
@@ -42,15 +43,15 @@ are:
 | [`Protocol::MUL_ASSIGN`] | `#[rune(mul_assign)]` | The `*=` operation. |
 | [`Protocol::DIV_ASSIGN`] | `#[rune(div_assign)]` | The `/=` operation. |
 | [`Protocol::BIT_AND_ASSIGN`] | `#[rune(bit_and_assign)]` | The `&=` operation. |
-| [`Protocol::BIT_OR_ASSIGN`] | `#[rune(bit_or_assign)]` | The bitwise or operation. |
+| [`Protocol::BIT_OR_ASSIGN`] | `#[rune(bit_or_assign)]` | The `\|=` operation. |
 | [`Protocol::BIT_XOR_ASSIGN`] | `#[rune(bit_xor_assign)]` | The `^=` operation. |
 | [`Protocol::SHL_ASSIGN`] | `#[rune(shl_assign)]` | The `<<=` operation. |
 | [`Protocol::SHR_ASSIGN`] | `#[rune(shr_assign)]` | The `>>=` operation. |
 | [`Protocol::REM_ASSIGN`] | `#[rune(rem_assign)]` | The `%=` operation. |
 
-The manual way to register these functions is to use the new `Module::field_function`
-function. This clearly showcases that there's no relationship between the field
-used and the function registered:
+You can also register field functions manually with `Module::field_function`.
+Notice that the exposed field name does not have to correspond to a real struct
+field in Rust:
 
 ```rust,noplaypen
 use rune::{Any, Module};
@@ -91,14 +92,13 @@ This indicates that the field is `Copy`.
 
 #### `#[rune(clone)]`
 
-This indicates that the field should use `std::clone::Clone` to clone the value.
-Note that this effecitvely means that the memory the value uses during cloning
-is *not* tracked and should be avoided in favor of using [`rune::alloc`] and the
-[`TryClone` trait] without good reason.
+Uses `std::clone::Clone` to clone the value. Note that allocations made through
+standard `Clone` are *not* tracked by Rune's memory limit, so prefer
+[`rune::alloc`] and [`TryClone` trait] unless you have a specific reason not to.
 
 #### `#[rune(clone_with = <path>)]`
 
-This specified a custom method that should be used to clone the value.
+Specifies a custom method to clone the value.
 
 ```rust,noplaypen
 use rune::Any;
@@ -118,7 +118,7 @@ struct Thing {
 
 #### `#[rune(try_clone_with = <path>)]`
 
-This specified a custom method that should be used to clone the value.
+Specifies a fallible custom method to clone the value.
 
 ```rust,noplaypen
 use rune::Any;
@@ -148,17 +148,17 @@ $> cargo run --example checked_add_assign
 Error: numerical overflow (at inst 2)
 ```
 
-[`Protocol::ADD_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.ADD_ASSIGN
-[`Protocol::BIT_AND_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.BIT_AND_ASSIGN
-[`Protocol::BIT_OR_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.BIT_OR_ASSIGN
-[`Protocol::BIT_XOR_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.BIT_XOR_ASSIGN
-[`Protocol::DIV_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.DIV_ASSIGN
-[`Protocol::GET`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.GET
-[`Protocol::MUL_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.MUL_ASSIGN
-[`Protocol::REM_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.REM_ASSIGN
-[`Protocol::SET`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.SET
-[`Protocol::SHL_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.SHL_ASSIGN
-[`Protocol::SHR_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.SHR_ASSIGN
-[`Protocol::SUB_ASSIGN`]: https://docs.rs/rune/0/rune/runtime/struct.Protocol.html#associatedconstant.SUB_ASSIGN
-[`rune::alloc`]: https://docs.rs/rune/0/rune/alloc/
-[`TryClone` trait]: https://docs.rs/rune/0/rune/alloc/clone/trait.TryClone.html
+[`Protocol::ADD_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.ADD_ASSIGN
+[`Protocol::BIT_AND_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.BIT_AND_ASSIGN
+[`Protocol::BIT_OR_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.BIT_OR_ASSIGN
+[`Protocol::BIT_XOR_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.BIT_XOR_ASSIGN
+[`Protocol::DIV_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.DIV_ASSIGN
+[`Protocol::GET`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.GET
+[`Protocol::MUL_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.MUL_ASSIGN
+[`Protocol::REM_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.REM_ASSIGN
+[`Protocol::SET`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.SET
+[`Protocol::SHL_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.SHL_ASSIGN
+[`Protocol::SHR_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.SHR_ASSIGN
+[`Protocol::SUB_ASSIGN`]: https://docs.rs/rune/latest/rune/runtime/struct.Protocol.html#associatedconstant.SUB_ASSIGN
+[`rune::alloc`]: https://docs.rs/rune/latest/rune/alloc/
+[`TryClone` trait]: https://docs.rs/rune/latest/rune/alloc/clone/trait.TryClone.html

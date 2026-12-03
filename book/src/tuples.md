@@ -1,8 +1,7 @@
 # Tuples
 
-Tuples in Rune are fixed-size sequences of values. Similarly to a vector, tuples
-can contain any sequence of values. But there's no way to change the size of a
-tuple.
+Tuples are fixed-size sequences of values. Like vectors, a tuple can hold values
+of any type, but its length cannot change after creation:
 
 ```rune
 {{#include ../../scripts/book/tuples/tuple_masquerade.rn}}

@@ -1,7 +1,7 @@
 base_url = "https://rune-rs.github.io"
 title = "The Rune Programming Language"
 description = "An embeddable dynamic programming language for Rust."
-tagline = "Party dynamically like it's 1995"
+tagline = "Scripting that feels like Rust"
 playground = """
 // Welcome to the Rune playground!
 //

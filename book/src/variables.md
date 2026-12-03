@@ -13,19 +13,19 @@ The value of x is: 5
 The value of x is: 6
 ```
 
-Rune is a memory safe language. Regardless of what you write in a Rune script,
-we maintain the same memory safety guarantees as safe Rust. This is accomplished
-through reference counting.
+Rune is a memory-safe language. Regardless of what a script does, Rune upholds
+the same memory safety guarantees as safe Rust. It achieves this through
+*reference counting*: tracking how many variables point to a value and freeing
+it when the last reference is gone.
 
-[Unless a value is `Copy`](5_1_primitives.md), they are reference counted and
-can be used at multiple locations. This means that they have *shared ownership*.
-Every variable that points to that value therefore points to *the same instance*
-of that value. You can think of every nontrivial value being automatically
-wrapped in an `Rc<RefCell<T>>` if that helps you out.
+[Unless a value is `Copy`](./primitives.md) (such as a number or boolean), it is
+reference counted and has *shared ownership*. Assigning it to another variable
+points both variables at *the same instance*, so modifying one is visible
+through the other. If you know Rust, you can think of every non-primitive value
+as behaving like `Rc<RefCell<T>>`.
 
-> This is not exactly what's going on. If you're interested to learn more, Rune
-> uses a container called [`Shared<T>`] which is *like* an `Rc<RefCell<T>>`, but
-> has a few more tricks.
+> Under the hood, Rune uses its own [`Shared<T>`] container, which is similar to
+> `Rc<RefCell<T>>` with extra support for moving values out at runtime.
 
 We can see how this works by sharing and mutating one object across two
 variables:
@@ -81,4 +81,4 @@ field: 1
 object is no longer readable 😢
 ```
 
-[`Shared<T>`]: https://docs.rs/rune/0/rune/struct.Shared.html
+[`Shared<T>`]: https://docs.rs/rune/latest/rune/runtime/struct.Shared.html

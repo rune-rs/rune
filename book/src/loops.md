@@ -1,17 +1,15 @@
 # Loops
 
-Loops are a fundamental building block common to many programming languages.
-This is no exception in Rune.
-Loops allow you to execute a block of code until a specific condition is
-reached, which can be a powerful tool for accomplishing programming tasks.
+Loops repeat a block of code until a condition changes or the loop exits early.
+Rune supports `while` loops, unconditional `loop` expressions, and `for` loops
+(which iterate over collections and are shown in the [Vectors](./vectors.md)
+chapter).
 
-## `break` Keyword
+## `while` loops and `break`
 
-Every loop documented in this section can be *terminated early* using the
-`break` keyword.
-
-When Rune encounters a break, it will immediately jump out of the loop it is
-currently in and continue running right after it.
+A `while` loop runs its body as long as its condition evaluates to `true`. Any
+loop in Rune can exit early with the `break` keyword, which jumps straight to
+the code after the loop:
 
 ```rune
 {{#include ../../scripts/book/loops/while_loop.rn}}
@@ -22,11 +20,10 @@ $> cargo run -- run scripts/book/loops/while_loop.rn
 The value is 50
 ```
 
-## `loop` Expressions
+## `loop` expressions
 
-The `loop` keyword builds the most fundamental form of loop in Rune.
-One that repeats unconditionally forever, until it is exited using another
-control flow operator like a `break` or a `return`.
+The `loop` keyword repeats unconditionally until exited with `break` or
+`return`:
 
 ```rune
 {{#include ../../scripts/book/loops/loop_forever.rn}}
@@ -40,13 +37,13 @@ Hello forever!
 ...
 ```
 
-> Hint: If you want this one to end, you're gonna have to kill it with `CTRL+C`.
+> Hint: Press `Ctrl+C` to stop this program.
 
-We're also using an asynchronous function called `sleep` above to avoid spamming
-our terminals too much. Well talk more about these in a later section.
+The example above uses `time::sleep`, an asynchronous function, so it does not
+flood the terminal. Asynchronous code is covered in a later chapter.
 
-When broken out of, loops produce the value provided as an argument to the
-`break` keyword. By default, this is simply a unit `()`.
+A `loop` is also an expression: pass a value to `break` to return it from the
+loop. Without a value, `break` produces the unit value `()`:
 
 ```rune
 {{#include ../../scripts/book/loops/loop_break.rn}}

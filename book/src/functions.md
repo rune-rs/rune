@@ -1,20 +1,13 @@
 # Functions
 
-One of the most common things in all of programming are functions. These are
-stored procedures which take a arguments, do some work, and then return.
-Functions are used because they encapsulate what they do so that the programmer
-only needs to concern itself with the protocol of the function.
+Functions group reusable code under a name. A function takes zero or more
+arguments, runs its body, and returns a value, so callers only need to know its
+name, inputs, and return value.
 
-What does it do? What kind of arguments does it take? The alternative would be
-to copy the code around and that wouldn't be very modular. Functions instead
-provide a modular piece of code that can be called and re-used. Over and over
-again.
+## The `fn` keyword
 
-## `fn` keyword
-
-In Rune, functions are declared with the `fn` keyword. You've already seen one
-which is used in every example, `main`. This is not a special function, but is
-simply what the Rune cli looks for when deciding what to execute.
+Functions are declared with the `fn` keyword. When running a non-script program
+with the Rune CLI, execution starts at `pub fn main()`:
 
 ```rune
 {{#include ../../scripts/book/functions/main_function.rn}}
@@ -25,9 +18,8 @@ $> cargo run -- run scripts/book/functions/main_function.rn
 Hello World
 ```
 
-In Rune, you don't have to specify the return type of a function. Given that
-Rune is a dynamic programming language, this allows a function to return
-anything, even completely distinct types.
+Because Rune is dynamically typed, you do not annotate parameter or return
+types. A single function can even return different types on different branches:
 
 ```rune
 {{#include ../../scripts/book/functions/return_value.rn}}
@@ -39,13 +31,12 @@ Hello
 1
 ```
 
-Depending on who you talk to, this is either the best thing since sliced bread
-or quite scary. It allows for a larger ability to express a program, but at the
-same time it can be harder to reason on what your program will do.
+Dynamic return types make short scripts concise, though returning unrelated
+types from the same function can make larger programs harder to reason about.
 
-## Calling functions in Rust
+## Calling functions from Rust
 
-Rune functions can be easily set up and called from Rust.
+Rune functions can be compiled and called directly from Rust:
 
 ```rust,noplaypen
 {{#include ../../examples/examples/minimal.rs}}

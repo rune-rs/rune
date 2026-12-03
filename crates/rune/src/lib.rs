@@ -14,35 +14,39 @@
 //! <br>
 //! <br>
 //!
-//! The Rune Language, an embeddable dynamic programming language for Rust.
+//! Rune is an embeddable dynamic programming language for Rust. It lets you add
+//! user-editable scripting to a Rust application using Rust-like syntax,
+//! without recompiling the host program.
+//!
+//! Try it in the [online playground], or learn the language in [the book].
+//!
+//! <br>
+//!
+//! ## Highlights
+//!
+//! * Embeddable [scripts 📖][support-scripts] and full multi-module programs.
+//! * Compiles to compact bytecode for a [stack-based virtual machine][support-virtual-machine]
+//!   with [stack isolation 📖][support-stack-isolation] between function calls.
+//! * Direct [Rust integration 💻][support-rust-integration] for exposing native
+//!   functions and types.
+//! * [Multithreaded 📖][support-multithreading] execution and [hot reloading 📖][support-hot-reloading].
+//! * Memory safety through [reference counting 📖][support-reference-counted].
+//! * [Macros 📖][support-macros] and [template literals 📖][support-templates].
+//! * [Try operator (`?`) 📖][support-try] and [pattern matching 📖][support-patterns].
+//! * [Structs and enums 📖][support-structs] with associated data and
+//!   [instance functions 📖][support-instance-functions].
+//! * Dynamic containers — [vectors 📖][support-dynamic-vectors], [objects
+//!   📖][support-anon-objects], and [tuples 📖][support-anon-tuples] — with
+//!   [serde support 💻][support-serde].
+//! * Built-in [async support 📖][support-async] (`async`/`await`, `select`) and
+//!   [generators 📖][support-generators].
+//! * Host-controlled [instruction budgets and memory limits 📖][support-sandboxing].
 //!
 //! <br>
 //!
 //! ## Contributing
 //!
-//! If you want to help out, please have a look at [Open Issues].
-//!
-//! <br>
-//!
-//! ## Highlights of Rune
-//!
-//! * Run simple [Scripts 📖][support-scripts].
-//! * Runs a compact representation of the language on top of an efficient
-//!   [stack-based virtual machine][support-virtual-machine].
-//! * Clean [Rust integration 💻][support-rust-integration].
-//! * [Multithreaded 📖][support-multithreading] execution.
-//! * [Hot reloading 📖][support-hot-reloading].
-//! * Memory safe through [reference counting 📖][support-reference-counted].
-//! * [Awesome macros 📖][support-macros] and [Template literals 📖][support-templates].
-//! * [Try operators 📖][support-try] and [Pattern matching 📖][support-patterns].
-//! * [Structs and enums 📖][support-structs] with associated data and
-//!   functions.
-//! * Dynamic containers like [vectors 📖][support-dynamic-vectors], [objects
-//!   📖][support-anon-objects], and [tuples 📖][support-anon-tuples] all with
-//!   out-of-the-box [serde support 💻][support-serde].
-//! * First-class [async support 📖][support-async] with [Generators 📖][support-generators].
-//! * Dynamic [instance functions 📖][support-instance-functions].
-//! * [Stack isolation 📖][support-stack-isolation] between function calls.
+//! If you want to help out, have a look at [Open Issues].
 //!
 //! <br>
 //!
@@ -106,6 +110,7 @@
 //! ```
 //!
 //! [in the `examples` folder]: https://github.com/rune-rs/rune/tree/main/examples/examples
+//! [online playground]: https://rune-rs.github.io/play/
 //! [Open Issues]: https://github.com/rune-rs/rune/issues
 //! [support-anon-objects]: https://rune-rs.github.io/book/objects.html
 //! [support-anon-tuples]: https://rune-rs.github.io/book/tuples.html
@@ -119,6 +124,7 @@
 //! [support-patterns]: https://rune-rs.github.io/book/pattern_matching.html
 //! [support-reference-counted]: https://rune-rs.github.io/book/variables.html
 //! [support-rust-integration]: https://github.com/rune-rs/rune/tree/main/crates/rune-modules
+//! [support-sandboxing]: https://rune-rs.github.io/book/sandboxing.html
 //! [support-scripts]: https://rune-rs.github.io/book/scripts.html
 //! [support-serde]: https://github.com/rune-rs/rune/blob/main/crates/rune-modules/src/json.rs
 //! [support-stack-isolation]: https://rune-rs.github.io/book/call_frames.html
@@ -126,6 +132,7 @@
 //! [support-templates]: https://rune-rs.github.io/book/template_literals.html
 //! [support-try]: https://rune-rs.github.io/book/try_operator.html
 //! [support-virtual-machine]: https://rune-rs.github.io/book/the_stack.html
+//! [the book]: https://rune-rs.github.io/book/
 
 #![allow(clippy::branches_sharing_code)]
 #![allow(clippy::enum_variant_names)]

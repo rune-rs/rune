@@ -1,10 +1,10 @@
 # The stack
 
-Runestick is a stack-based virtual machine. It has two primary places where
-things are stored. *The stack* and *the heap*. It has no registers.
+Rune runs on a stack-based virtual machine. Values live in two places — *the
+stack* and *the heap* — and there are no registers.
 
-Instructions in the virtual machine operate off the stack. Let's take a look at
-the add operation with `--trace` and `--dump-stack`.
+Instructions operate directly on the stack. Let's inspect a simple addition with
+`--trace` and `--dump-stack`:
 
 ```rune
 {{#include ../../scripts/book/the_stack/add.rn}}
@@ -52,9 +52,9 @@ We evaluate the `integer 3` instruction, which pushes an integer with the value
     0+0 = 4
 ```
 
-We evaluate the `add` instruction which pops two values from the stack and adds
-them together. Two integers in this instance would use built-in accelerated
-implementations which performs addition.
+We evaluate the `add` instruction, which pops two values from the stack and adds
+them together. Two integers use built-in accelerated instructions to perform the
+addition.
 
 ```text
   0003 = return
@@ -69,6 +69,6 @@ as the return value.
 frame #0 (+0)
 ```
 
-This is the stack dump we see after the virtual machine has exited.
-It tells us that at call frame `#0 (+0)`, the last and empty call frame at stack
-position `+0` there is nothing on the stack.
+This is the stack dump after the virtual machine exits. It tells us that at call
+frame `#0 (+0)`, the final call frame at stack position `+0`, nothing remains on
+the stack.

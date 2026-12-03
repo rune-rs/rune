@@ -1,21 +1,18 @@
 # Items and imports
 
-Everything in Rune has a unique name. Every function, type, and import. This
-name is what identifies that thing, and is called its *item*. Rune performs
-compile time checks to make sure that every item we try to use actually exists.
+Every function, type, constant, and module in Rune has a unique path called an
+*item*. Rune checks at compile time that every item your script refers to
+actually exists.
 
-The following are examples of items in Rune:
+Here are two examples of items from the standard library:
 
 * `std::result::Result` (a type)
 * `std::iter::once` (a function)
 
-The first refers to the `Result` enum, and the second is the `once` function.
-They both live within their corresponding `std` module. `Result` is a bit
-special even, since it's part of the *prelude*, allowing us to use it without
-importing it. But what about `once`?
-
-If we wanted to use `once` we would have to import it first with a `use`
-statement:
+Both live inside modules under `std`. Common items like `Result` are part of the
+*prelude* — the set of items automatically brought into scope for every script —
+so you can use them without importing them. Other items, like `once`, must be
+imported first with a `use` statement:
 
 ```rune
 {{#include ../../scripts/book/items_imports/example_import.rn}}
@@ -45,14 +42,15 @@ Error: Failed to build rune sources (see diagnostics for details)
 ```
 
 Every item used in a Rune program must be known at compile time. This is one of
-the static guarantees every Rune script are has to fulfill. And is one important
-point where it differs from Lua or Python.
+the compile-time guarantees every Rune script must satisfy, and a key difference
+from dynamic languages like Lua or Python where missing names only fail at
+runtime.
 
-# Modules
+## Modules
 
-Rune has support for modules purely defined in Rune itself. This is done using
-the `mod` keyword. And the module can either be loaded from a different file
-matching the name of the module or defined directly inside of the source file.
+You can organize Rune code into modules using the `mod` keyword. A module can be
+defined inline inside the current file, or loaded from a separate file matching
+the module's name.
 
 The following is an example of an *inline* module:
 
@@ -87,16 +85,14 @@ $> cargo run -- run scripts/book/items_imports/modules.rn
 3
 ```
 
-# Disambiguating imports
+## Disambiguating imports
 
-Normally an item would simply be used through its local name, such as
-`foo::number` above. But what happens if we need to reference a module which is
-not a direct descendent of the current one or there is some ambiguation?
-
-To this end Rune supports the following Rust keywords:
-* `self` - which will resolve items from the root of the *current* module.
-* `crate` - which will look up items from the entrypoint of the current project.
-* `super` - which will look up items from the *parent* of the current module.
+Normally you refer to an item through its local name, such as `foo::number`
+above. When you need to refer to a module outside the current one, or when two
+names could be ambiguous, Rune supports the same path keywords as Rust:
+* `self` — resolves items starting from the *current* module.
+* `crate` — resolves items starting from the root of the current project.
+* `super` — resolves items starting from the *parent* of the current module.
 
 ```rune
 {{#include ../../scripts/book/items_imports/item_keywords.rn}}
@@ -107,10 +103,10 @@ $> cargo run -- run scripts/book/items_imports/item_keywords.rn
 7
 ```
 
-# Visibility
+## Visibility
 
-Every item used has to be *visible* to that item. This is governed by Runes
-visibility rules, which are the following:
+Every item you refer to must be *visible* from where you use it. Rune's
+visibility rules work as follows:
 
 * An item can have inherited (empty) or a specified visibility like `pub` or
   `pub(crate)`.

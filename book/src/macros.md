@@ -1,42 +1,38 @@
 # Macros
 
-Rune has support for macros. These are functions which expand into code, and can
-be used by library writers to "extend the compiler".
+Macros are compile-time functions that transform tokens into Rune code, letting
+host libraries add custom syntax or boilerplate-reducing helpers.
 
-For now, the following type of macros are support:
-* Function-like macros expanding to items (functions, type declarations, ..).
-* Function-like macros expanding to expression (statements, blocks, async
-  blocks, ..).
-* Attribute macros expanding around a function.
+Rune supports three kinds of macros:
+* Function-like macros that expand to items (functions, type declarations, etc.).
+* Function-like macros that expand to expressions (statements, blocks, async
+  blocks, etc.).
+* Attribute macros attached to a function.
 
-Macros can currently only be defined natively. This is to get around the rather
-tricky issue that the code of a macro has to be runnable during compilation.
-Native modules have an edge here, because they have to be defined at a time when
-they are definitely available to the compiler.
+Macros are currently defined in Rust native modules so that their code is
+already compiled and ready when a Rune script is compiled.
 
-> Don't worry though, we will be playing around with `macro fn` as well, but at
-> a later stage 😉 (See [issue #27]).
+> Script-defined macros (`macro fn`) are tracked in [issue #27].
 
-Native modules also means we can re-use all the existing compiler infrastructure
-for Rune as a library for macro authors. Which is really nice!
+Because macros live in Rust, they can use Rune's own parser and token utilities
+directly.
 
 [issue #27]: https://github.com/rune-rs/rune/issues/27
 
 ## Writing a native macro
 
-The following is the definition of the `stringy_math!` macro. Which is a macro
-that can be invoked on expressions.
+Below is the `stringy_math!` macro, which expands to an expression.
 
-This relies heavily on a Rune-specific [`quote!` macro]. Which is inspired by its
-[famed counterpart in the Rust world]. A major difference with Rune `quote!` is
-that we need to pass in the `MacroContext` when invoking it. This is a detail
-which will be covered in one of the advanced sections.
+It uses Rune's [`quote!` macro], inspired by Rust's [`quote` crate]. Unlike
+Rust's `quote!`, Rune's version takes a `MacroContext` so it can record source
+spans and resolve tokens cleanly:
 
 ```rust,noplaypen
 {{#include ../../crates/rune/src/tests/macros/stringy_math.rs}}
 ```
 
-A macro is added to a [`Module`] using the [`Module::macro_`] function.
+Register a `#[rune::macro_]` function on a [`Module`] with [`Module::macro_meta`]
+(or register a plain closure with [`Module::macro_`]):
 
 ```rust,noplaypen
 pub fn module() -> Result<rune::Module, rune::ContextError> {
@@ -58,7 +54,8 @@ pub fn main() {
 
 Running this would return `200`.
 
-[`quote!` macro]: https://docs.rs/rune/0/rune/macro.quote.html
-[famed counterpart in the Rust world]: https://docs.rs/quote/1/quote/
-[`Module`]: https://docs.rs/rune/0/rune/module/struct.Module.html
-[`Module::macro_`]: https://docs.rs/rune/0/rune/module/struct.Module.html#method.macro_
+[`quote!` macro]: https://docs.rs/rune/latest/rune/macro.quote.html
+[`quote` crate]: https://docs.rs/quote/1/quote/
+[`Module`]: https://docs.rs/rune/latest/rune/module/struct.Module.html
+[`Module::macro_`]: https://docs.rs/rune/latest/rune/module/struct.Module.html#method.macro_
+[`Module::macro_meta`]: https://docs.rs/rune/latest/rune/module/struct.Module.html#method.macro_meta
