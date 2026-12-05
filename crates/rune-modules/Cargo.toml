@@ -60,6 +60,7 @@ version = "0.13.1"
 optional = true
 default-features = false
 features = [
+    "rustls",
     "gzip",
     "json",
 ]
