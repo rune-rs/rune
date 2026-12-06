@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796242443625,
+  "lastUpdate": 1796536684972,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -36937,6 +36937,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 606,
             "range": "± 3",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Ulrich Weber",
+            "username": "uweber",
+            "email": "ulrich.weber@gmail.com"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "9a2152c53dfc18f53c5db513c6c7884e15bbd572",
+          "message": "http: enable HTTPS support again\n\nwas dropped due version bump in 0e8063f\n\nSigned-off-by: Ulrich Weber <ulrich.weber@gmail.com>",
+          "timestamp": "2026-12-05T10:30:33Z",
+          "url": "https://github.com/rune-rs/rune/commit/9a2152c53dfc18f53c5db513c6c7884e15bbd572"
+        },
+        "date": 1796536683623,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 9701626,
+            "range": "± 170125",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 5155549,
+            "range": "± 137015",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1190,
+            "range": "± 30",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1348,
+            "range": "± 26",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 192569,
+            "range": "± 3027",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1187941,
+            "range": "± 31552",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 309967958,
+            "range": "± 3206652",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 255908103,
+            "range": "± 2531424",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 11031642,
+            "range": "± 193783",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 25343356,
+            "range": "± 706936",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 706100,
+            "range": "± 3794",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 7718461,
+            "range": "± 37835",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 40295326,
+            "range": "± 225751",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 6580964,
+            "range": "± 148193",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 217646,
+            "range": "± 9169",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 2392316,
+            "range": "± 15030",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 461,
+            "range": "± 10",
             "unit": "ns/iter"
           }
         ]
