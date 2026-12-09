@@ -8,4 +8,4 @@ publish = false
 
 [dependencies]
 rune = { path = "../crates/rune", features = ["fmt"] }
-hegeltest = "0.28.2"
+hegeltest = "0.54.5"
