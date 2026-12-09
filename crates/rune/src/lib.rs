@@ -14,11 +14,7 @@
 //! <br>
 //! <br>
 //!
-//! Rune is an embeddable dynamic programming language for Rust. It lets you add
-//! user-editable scripting to a Rust application using Rust-like syntax,
-//! without recompiling the host program.
-//!
-//! Try it in the [online playground], or learn the language in [the book].
+//! The Rune Language, an embeddable dynamic programming language for Rust.
 //!
 //! <br>
 //!
