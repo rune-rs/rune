@@ -105,10 +105,7 @@ impl Quote {
                         continue;
                     }
 
-                    let mut buf = ['\0'; 3];
-                    consume_punct(&punct, it, buf.iter_mut());
-
-                    let kind = match generated::kind_from_punct(&buf) {
+                    let kind = match consume_punct(&punct, it) {
                         Some(kind) => kind,
                         _ => {
                             return Err(syn::Error::new(punct.span(), "unsupported punctuation"));
@@ -208,28 +205,41 @@ impl Quote {
 
 use std::iter::Peekable;
 
-fn consume_punct<'o>(
+fn consume_punct(
     initial: &p::Punct,
-    it: &mut Peekable<impl Iterator<Item = TokenTree>>,
-    mut out: impl Iterator<Item = &'o mut char>,
-) {
-    *out.next().unwrap() = initial.as_char();
+    it: &mut Peekable<impl Iterator<Item = TokenTree> + Clone>,
+) -> Option<Kind> {
+    let mut buf = [initial.as_char(), '\0', '\0'];
+    let mut len = 1;
 
-    if !matches!(initial.spacing(), p::Spacing::Joint) {
-        return;
-    }
+    if initial.spacing() == p::Spacing::Joint {
+        let mut lookahead = it.clone();
 
-    for o in out {
-        let (spacing, ch) = match it.peek() {
-            Some(TokenTree::Punct(p)) => (p.spacing(), p.as_char()),
-            _ => break,
-        };
+        for slot in &mut buf[1..] {
+            let Some(TokenTree::Punct(punct)) = lookahead.next() else {
+                break;
+            };
 
-        *o = ch;
+            *slot = punct.as_char();
+            len += 1;
 
-        it.next();
-        if !matches!(spacing, p::Spacing::Joint) {
-            break;
+            if punct.spacing() == p::Spacing::Alone {
+                break;
+            }
         }
     }
+
+    for additional in (0..len).rev() {
+        if let Some(kind) = generated::kind_from_punct(&buf) {
+            for _ in 0..additional {
+                it.next();
+            }
+
+            return Some(kind);
+        }
+
+        buf[additional] = '\0';
+    }
+
+    None
 }
