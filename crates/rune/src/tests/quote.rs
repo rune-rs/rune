@@ -124,6 +124,19 @@ fn test_tokens() -> Result<()> {
 }
 
 #[test]
+fn test_joint_punctuation() -> Result<()> {
+    macros::test(|cx| {
+        assert_quote!(cx, [QuestionMark, SemiColon], quote!(?;));
+        assert_quote!(cx, [GtGt, SemiColon], quote!(>>;));
+        assert_quote!(cx, [GtGtEq, SemiColon], quote!(>>=;));
+        assert_quote!(cx, [Gt, GtEq], quote!(> >=));
+        Ok(())
+    })?;
+
+    Ok(())
+}
+
+#[test]
 fn test_synthetic() -> Result<()> {
     macros::test(|cx| {
         assert_quote!(cx, [Ident(LitSource::Synthetic(..))], quote!(hello));
