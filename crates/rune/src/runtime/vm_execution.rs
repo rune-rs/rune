@@ -664,7 +664,7 @@ where
             // SAFETY: The awaited value is never moved for as long as it is
             // being polled.
             let value = unsafe { Pin::new_unchecked(value) };
-            async_vm_try!(ready!(value.poll(cx, vm)));
+            async_vm_try!(ready!(value.poll(cx, vm, &execution.states)));
             *awaited = None;
         }
 
@@ -673,7 +673,7 @@ where
             None => None,
         });
 
-        match async_vm_try!(VmError::with_vm(result, vm)) {
+        match async_vm_try!(VmError::with_vm(result, vm, &execution.states)) {
             VmHalt::Exited(addr) => {
                 execution.state = ExecutionState::Exited(addr);
             }

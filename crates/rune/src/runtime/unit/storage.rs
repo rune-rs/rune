@@ -73,6 +73,11 @@ pub trait UnitStorage: self::sealed::Sealed + fmt::Debug + Default {
     #[doc(hidden)]
     fn get(&self, ip: usize) -> Result<Option<(Inst, usize)>, BadInstruction>;
 
+    /// Get the position of the instruction which ends at the given instruction
+    /// pointer.
+    #[doc(hidden)]
+    fn before(&self, ip: usize) -> Option<usize>;
+
     /// Translate the given jump offset.
     #[doc(hidden)]
     fn translate(&self, jump: usize) -> Result<usize, BadJump>;
@@ -137,6 +142,11 @@ impl UnitStorage for ArrayUnit {
         };
 
         Ok(Some((*inst, 1)))
+    }
+
+    #[inline]
+    fn before(&self, ip: usize) -> Option<usize> {
+        ip.checked_sub(1)
     }
 
     #[inline]

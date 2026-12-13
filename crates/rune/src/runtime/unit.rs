@@ -316,6 +316,13 @@ where
         self.logic.storage.get(ip)
     }
 
+    /// Get the position of the instruction which ends at the given instruction
+    /// pointer.
+    #[inline]
+    pub(crate) fn instruction_before(&self, ip: usize) -> Option<usize> {
+        self.logic.storage.before(ip)
+    }
+
     /// Iterate over all instructions in order.
     #[cfg(feature = "emit")]
     #[inline]

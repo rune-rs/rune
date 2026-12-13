@@ -114,6 +114,22 @@ impl UnitStorage for ByteCodeUnit {
         Ok(Some((inst, len)))
     }
 
+    fn before(&self, ip: usize) -> Option<usize> {
+        let mut at = 0usize;
+
+        // Instructions differ in length, so they can only be walked forwards.
+        loop {
+            let (_, len) = self.get(at).ok()??;
+            let next = at.checked_add(len).filter(|next| *next > at)?;
+
+            if next >= ip {
+                return (next == ip).then_some(at);
+            }
+
+            at = next;
+        }
+    }
+
     #[inline]
     fn translate(&self, jump: usize) -> Result<usize, BadJump> {
         let Some(&offset) = self.offsets.get(jump) else {
