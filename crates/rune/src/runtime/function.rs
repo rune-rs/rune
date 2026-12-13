@@ -14,8 +14,9 @@ use crate::{Any, Hash};
 
 use super::{
     Address, AnySequence, Args, Call, ConstValueBuf, Dismantle, Formatter, FromValue,
-    FunctionHandler, Globals, GuardedArgs, Handover, Output, OwnedTuple, Rtti, RuntimeContext,
-    RuntimeError, Stack, Unit, Value, Vm, VmCall, VmError, VmErrorKind, VmHalt,
+    FunctionHandler, Globals, GuardedArgs, Handover, Output, OwnedTuple, RandomSource, Rtti,
+    RuntimeContext, RuntimeError, Stack, Unit, Value, Vm, VmCall, VmError, VmErrorKind, VmHalt,
+    VmRandom,
 };
 
 /// The type of a function in Rune.
@@ -121,6 +122,7 @@ impl Function {
                 handler: FunctionHandler::new(move |stack, addr, args, output| {
                     f.call(stack, addr, args, output)
                 })?,
+                random: None,
                 hash: Hash::EMPTY,
             }),
         }))
@@ -189,8 +191,12 @@ impl Function {
     }
 
     /// Create a function pointer from a handler.
-    pub(crate) fn from_handler(handler: FunctionHandler, hash: Hash) -> Self {
-        Self(FunctionImpl::from_handler(handler, hash))
+    pub(crate) fn from_handler(
+        handler: FunctionHandler,
+        random: Arc<RandomSource>,
+        hash: Hash,
+    ) -> Self {
+        Self(FunctionImpl::from_handler(handler, random, hash))
     }
 
     /// Create a function pointer from an offset.
@@ -198,13 +204,14 @@ impl Function {
         context: Arc<RuntimeContext>,
         unit: Arc<Unit>,
         globals: Globals,
+        random: Arc<RandomSource>,
         offset: usize,
         call: Call,
         args: usize,
         hash: Hash,
     ) -> Self {
         Self(FunctionImpl::from_offset(
-            context, unit, globals, offset, call, args, hash,
+            context, unit, globals, random, offset, call, args, hash,
         ))
     }
 
@@ -213,6 +220,7 @@ impl Function {
         context: Arc<RuntimeContext>,
         unit: Arc<Unit>,
         globals: Globals,
+        random: Arc<RandomSource>,
         offset: usize,
         call: Call,
         args: usize,
@@ -223,6 +231,7 @@ impl Function {
             context,
             unit,
             globals,
+            random,
             offset,
             call,
             args,
@@ -548,6 +557,14 @@ where
                 let mut stack = Stack::with_capacity(size)?;
                 let _guard = unsafe { args.guarded_into_stack(&mut stack) }?;
                 stack.resize(size)?;
+
+                let random = handler.random.clone().map(VmRandom::from);
+                // SAFETY: The guard is declared after the state it refers to, so
+                // it is dropped before it.
+                let _random = random
+                    .as_ref()
+                    .map(|random| unsafe { runtime::env::enter_random(random) });
+
                 handler
                     .handler
                     .call(&mut stack, Address::ZERO, count, Address::ZERO.output())?;
@@ -659,9 +676,17 @@ where
     }
 
     /// Create a function pointer from a handler.
-    pub(crate) fn from_handler(handler: FunctionHandler, hash: Hash) -> Self {
+    pub(crate) fn from_handler(
+        handler: FunctionHandler,
+        random: Arc<RandomSource>,
+        hash: Hash,
+    ) -> Self {
         Self {
-            inner: Inner::FnHandler(FnHandler { handler, hash }),
+            inner: Inner::FnHandler(FnHandler {
+                handler,
+                random: Some(random),
+                hash,
+            }),
         }
     }
 
@@ -670,6 +695,7 @@ where
         context: Arc<RuntimeContext>,
         unit: Arc<Unit>,
         globals: V::Globals,
+        random: Arc<RandomSource>,
         offset: usize,
         call: Call,
         args: usize,
@@ -680,6 +706,7 @@ where
                 context,
                 unit,
                 globals,
+                random,
                 offset,
                 call,
                 args,
@@ -693,6 +720,7 @@ where
         context: Arc<RuntimeContext>,
         unit: Arc<Unit>,
         globals: V::Globals,
+        random: Arc<RandomSource>,
         offset: usize,
         call: Call,
         args: usize,
@@ -705,6 +733,7 @@ where
                     context,
                     unit,
                     globals,
+                    random,
                     offset,
                     call,
                     args,
@@ -851,6 +880,9 @@ where
 struct FnHandler {
     /// The function handler.
     handler: FunctionHandler,
+    /// The random state of the machine which produced the function, for when it
+    /// is called without one running. Functions made by a host have none.
+    random: Option<Arc<RandomSource>>,
     /// Hash for the function type
     hash: Hash,
 }
@@ -916,6 +948,9 @@ where
     unit: Arc<Unit>,
     /// The storage for static items declared by the unit.
     globals: V::Globals,
+    /// The random state of the machine which produced the function, for when it
+    /// is called without one running.
+    random: Arc<RandomSource>,
     /// The offset of the function.
     offset: usize,
     /// The calling convention.
@@ -935,6 +970,7 @@ where
             context: self.context.clone(),
             unit: self.unit.clone(),
             globals: self.globals.clone(),
+            random: self.random.clone(),
             offset: self.offset,
             call: self.call,
             args: self.args,
@@ -962,8 +998,14 @@ where
     fn call(&self, args: impl GuardedArgs, extra: impl Args) -> Result<Value, VmError> {
         check_args(args.count().wrapping_add(extra.count()), self.args)?;
 
+        let random = runtime::env::random(|random| match random {
+            Some(random) => random.share(),
+            None => Ok(VmRandom::from(self.random.clone())),
+        })?;
+
         let mut vm = Vm::new(self.context.clone(), self.unit.clone())
-            .with_globals(V::globals(&self.globals));
+            .with_globals(V::globals(&self.globals))
+            .with_random(random);
 
         vm.set_ip(self.offset);
         let _guard = unsafe { args.guarded_into_stack(vm.stack_mut())? };
@@ -1026,6 +1068,7 @@ impl FnOffset<Value> {
             context: self.context,
             unit: self.unit,
             globals: (),
+            random: self.random,
             offset: self.offset,
             call: self.call,
             args: self.args,

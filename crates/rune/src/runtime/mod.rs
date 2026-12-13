@@ -142,6 +142,9 @@ pub use self::range_inclusive::RangeInclusive;
 pub(crate) mod range;
 pub use self::range::Range;
 
+mod random;
+pub(crate) use self::random::{hash_state, table_state, RandomSource, VmRandom};
+
 mod runtime_context;
 pub use self::runtime_context::RuntimeContext;
 

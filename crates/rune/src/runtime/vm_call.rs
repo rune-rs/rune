@@ -93,7 +93,11 @@ impl VmCall {
         let unit = self.unit.unwrap_or_else(|| vm.unit().clone());
         let globals = self.globals.unwrap_or_else(|| vm.globals().clone());
 
-        let mut vm = Vm::with_stack(context, unit, new_stack).with_globals(globals);
+        let random = vm.random().share()?;
+
+        let mut vm = Vm::with_stack(context, unit, new_stack)
+            .with_globals(globals)
+            .with_random(random);
         vm.set_ip(ip);
         Ok(vm)
     }

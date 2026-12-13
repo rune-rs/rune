@@ -132,10 +132,10 @@ impl HashSet {
     /// let set = HashSet::new();
     /// ```
     #[rune::function(keep, path = Self::new)]
-    fn new() -> Self {
-        Self {
-            table: Table::new(),
-        }
+    fn new() -> Result<Self, VmError> {
+        Ok(Self {
+            table: Table::new()?,
+        })
     }
 
     /// Creates an empty [`HashSet`] with at least the specified capacity.

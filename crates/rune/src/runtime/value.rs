@@ -567,7 +567,7 @@ impl Value {
     pub fn into_type_name(self) -> Result<String, VmError> {
         let hash = Hash::associated_function(self.type_hash(), &Protocol::INTO_TYPE_NAME);
 
-        crate::runtime::env::shared(|context, unit, _| {
+        crate::runtime::env::shared(|context, unit, _, _| {
             if let Some(name) = context.constant(&hash) {
                 match name.kind() {
                     ConstNodeKind::String(s) => return Ok(String::try_from(s.as_ref())?),

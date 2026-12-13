@@ -12,7 +12,7 @@ use rune_alloc::hashbrown::ErrorOrInsertSlot;
 use crate::alloc;
 use crate::alloc::prelude::*;
 use crate::runtime::{
-    Dismantle, Handover, Hasher, ProtocolCaller, RawAnyGuard, Ref, Value, VmError,
+    table_state, Dismantle, Handover, Hasher, ProtocolCaller, RawAnyGuard, Ref, Value, VmError,
 };
 
 pub(crate) struct Table<V> {
@@ -22,18 +22,18 @@ pub(crate) struct Table<V> {
 
 impl<V> Table<V> {
     #[inline(always)]
-    pub(crate) fn new() -> Self {
-        Self {
+    pub(crate) fn new() -> alloc::Result<Self> {
+        Ok(Self {
             table: RawTable::new(),
-            state: hash_map::RandomState::new(),
-        }
+            state: table_state()?,
+        })
     }
 
     #[inline(always)]
     pub(crate) fn try_with_capacity(capacity: usize) -> alloc::Result<Self> {
         Ok(Self {
             table: RawTable::try_with_capacity(capacity)?,
-            state: hash_map::RandomState::new(),
+            state: table_state()?,
         })
     }
 
@@ -382,13 +382,13 @@ mod tests {
     #[test]
     fn a_table_cloned_into_another_finds_its_entries() -> Result<(), VmError> {
         let mut caller = EnvProtocolCaller;
-        let mut source = Table::new();
+        let mut source = Table::new()?;
 
         for n in 0..32i64 {
             source.insert_with(Value::from(n), n, &mut caller)?;
         }
 
-        let mut target = Table::new();
+        let mut target = Table::new()?;
         target.insert_with(Value::from(100i64), 100, &mut caller)?;
         target.try_clone_from(&source)?;
 

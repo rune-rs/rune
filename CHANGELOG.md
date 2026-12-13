@@ -214,11 +214,27 @@ reference definitions further down its documentation, enums list their
 variants, and the documentation of a trait's methods resolves where the trait
 is. `rune doc` over the standard library now gives no warnings, down from 1524.
 
+#### Hashing is seeded per virtual machine
+
+The keys behind `HashMap`, `HashSet` and `std::ops::hash` belong to the `Vm`
+running a script rather than to the process, and are shared with everything the
+machine gives rise to: closures, generators, streams, async functions and the
+functions a host takes out of it. Every map has keys of its own, and
+`std::ops::hash` uses none of them, so the hashes a script can see say nothing
+about which keys collide in a map.
+
+By default the keys are random. `Vm::with_seed` makes them reproducible, and
+`Vm::without_randomness` uses a fixed seed. Someone who knows the seed can come
+up with keys which collide, so only use these with trusted input. Without the
+`std` feature there is no randomness to draw on and hashes are predictable, so a
+host which has some should pass it to `Vm::with_seed`.
+
 #### New API
 
 - `rune::Statics` and `Build::with_statics`.
 - `rune::runtime::Globals` and `rune::runtime::GlobalsError`.
 - `Vm::with_globals`, `Vm::globals`, `Vm::globals_mut` and `Vm::is_same_globals`.
+- `Vm::with_seed` and `Vm::without_randomness`.
 - `Unit::globals_len` and `Unit::global_slot`.
 - `rune::runtime::DebugGlobal`, along with `DebugInfo::globals` and
   `DebugInfo::global`. When debug information is enabled the unit records the
@@ -281,6 +297,13 @@ is. `rune doc` over the standard library now gives no warnings, down from 1524.
   byte code written for the same source and options is therefore the same from
   one run to the next, with `-O bytecode=true` as well as when a `Unit` is
   serialized by a host. The format itself has not changed.
+- `std::ops::hash` returns different hashes in different virtual machines, also
+  within one process. It never promised otherwise, but used to agree.
+- `rune::no_std::RawEnv` has grown by a pointer. Hooks which are written in terms
+  of the type, such as those of `rune::no_std::static_env!`, only have to be
+  rebuilt, but one which assumes its size has to be changed.
+- `rune` no longer depends on `once_cell` with its `critical-section` feature, so
+  a `no_std` host does not have to provide a critical section for it.
 - A struct literal missing several fields reports the first one in declaration
   order, and link errors, completions and the output of `rune ace` are
   consistently ordered.
