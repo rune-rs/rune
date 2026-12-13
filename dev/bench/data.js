@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796908008392,
+  "lastUpdate": 1797162611470,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -37185,6 +37185,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 427,
             "range": "± 2",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Manoj Kumar",
+            "username": "Manoj7ar",
+            "email": "manoj7ar@gmail.com"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "99acd469c511df082816d4e58b9ebe1b75eb3836",
+          "message": "Split joint punctuation in quote! into Rune tokens\n\nCo-Authored-By: Devin AI <158243242+devin-ai-integration[bot]@users.noreply.github.com>",
+          "timestamp": "2026-12-11T20:58:39Z",
+          "url": "https://github.com/rune-rs/rune/commit/99acd469c511df082816d4e58b9ebe1b75eb3836"
+        },
+        "date": 1797162609998,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 8478630,
+            "range": "± 48131",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 5481157,
+            "range": "± 32106",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1136,
+            "range": "± 34",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1464,
+            "range": "± 16",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 206701,
+            "range": "± 1360",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1177517,
+            "range": "± 21586",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 305612633,
+            "range": "± 1728301",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 277348610,
+            "range": "± 4815677",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 12264173,
+            "range": "± 49788",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 31135828,
+            "range": "± 210331",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 692988,
+            "range": "± 3661",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 7748112,
+            "range": "± 66400",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 39844550,
+            "range": "± 225439",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 6404694,
+            "range": "± 26111",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 240027,
+            "range": "± 2011",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 2652109,
+            "range": "± 13735",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 534,
+            "range": "± 6",
             "unit": "ns/iter"
           }
         ]
