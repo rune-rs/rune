@@ -9,10 +9,11 @@ use crate::runtime::unit::{BadInstruction, BadJump};
 use crate::sync::Arc;
 use crate::{vm_error, Any, Hash, Item, ItemBuf};
 
+use super::vm_execution::VmExecutionState;
 use super::{
     AccessError, AnyObjError, AnyObjErrorKind, AnySequenceTakeError, BoxedPanic, CallFrame,
-    DynArgsUsed, ExecutionState, Panic, Protocol, SliceError, StackError, StaticString, StoreError,
-    StoreErrorKind, TypeInfo, TypeOf, Unit, Vm, VmHaltInfo,
+    DynArgsUsed, ExecutionState, Isolated, Panic, Protocol, SliceError, StackError, StaticString,
+    StoreError, StoreErrorKind, TypeInfo, TypeOf, Unit, Vm, VmHaltInfo,
 };
 
 macro_rules! from_new {
@@ -116,20 +117,67 @@ impl VmError {
         self.inner.error.kind
     }
 
-    /// Apply the given frame to the current result.
-    pub(crate) fn with_vm<T>(result: Result<T, Self>, vm: &Vm) -> Result<T, Self> {
+    /// Record where the machine is if the result is an error.
+    ///
+    /// The `states` are what the execution has to restore in the machine once
+    /// the functions which are running return.
+    pub(crate) fn with_vm<T>(
+        result: Result<T, Self>,
+        vm: &Vm,
+        states: &[VmExecutionState],
+    ) -> Result<T, Self> {
         match result {
             Ok(ok) => Ok(ok),
             Err(mut err) => {
-                err.inner.stacktrace.push(VmErrorLocation {
-                    unit: vm.unit().clone(),
-                    ip: vm.last_ip(),
-                    frames: vm.call_frames().to_vec(),
-                });
-
+                err.push_locations(vm, states);
                 Err(err)
             }
         }
+    }
+
+    /// Push one location for each unit which is running, innermost first.
+    fn push_locations(&mut self, vm: &Vm, states: &[VmExecutionState]) {
+        let frames = vm.call_frames();
+
+        let mut unit = vm.unit();
+        let mut ip = vm.last_ip();
+        let mut end = frames.len();
+
+        // Every state was pushed together with an isolated frame. The outermost
+        // frame might be isolated without one, so pair them up from the inside.
+        let isolated = frames
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, frame)| matches!(frame.isolated, Isolated::Isolated));
+
+        for ((at, frame), state) in isolated.zip(states.iter().rev()) {
+            // Only the context or the globals differ, so this is still the same
+            // unit.
+            let Some(caller) = &state.unit else {
+                continue;
+            };
+
+            self.inner.stacktrace.push(VmErrorLocation {
+                unit: unit.clone(),
+                ip,
+                frames: frames
+                    .get(at.saturating_add(1)..end)
+                    .unwrap_or_default()
+                    .to_vec(),
+            });
+
+            unit = caller;
+            // The frame has the instruction to return to.
+            ip = unit.instruction_before(frame.ip).unwrap_or(frame.ip);
+            end = at;
+        }
+
+        self.inner.stacktrace.push(VmErrorLocation {
+            unit: unit.clone(),
+            ip,
+            frames: frames.get(..end).unwrap_or_default().to_vec(),
+        });
     }
 
     /// Add auxilliary errors if appropriate.
@@ -171,14 +219,18 @@ impl fmt::Debug for VmError {
 impl core::error::Error for VmError {}
 
 /// A single unit producing errors.
+///
+/// An error which happens in a function from another unit has one location for
+/// each unit, starting with the one in which it happened.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct VmErrorLocation {
     /// Associated unit.
     pub unit: Arc<Unit>,
-    /// Frozen instruction pointer.
+    /// The instruction which failed, or which called into the unit of the
+    /// previous location.
     pub ip: usize,
-    /// All lower call frames before the unwind trigger point
+    /// The call frames below the instruction which belong to the unit.
     pub frames: rust_alloc::vec::Vec<CallFrame>,
 }
 

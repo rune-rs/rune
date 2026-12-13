@@ -8,7 +8,9 @@ use core::pin::pin;
 use core::task::{Context as TaskContext, Poll, Waker};
 
 use crate::alloc::limit;
-use crate::runtime::{budget, Globals, Isolated, RuntimeContext, Unit, VmExecution, VmOutcome};
+use crate::runtime::{
+    budget, Globals, Isolated, RuntimeContext, Unit, VmError, VmExecution, VmOutcome,
+};
 
 /// What the machine runs itself.
 const OWN: &str = r#"
@@ -20,6 +22,10 @@ const OWN: &str = r#"
 
     pub fn calls(f, n) {
         f(n) + 1000
+    }
+
+    pub fn nested(f, n) {
+        calls(f, n) + 1
     }
 
     pub async fn awaits(f, n) {
@@ -50,6 +56,10 @@ const OTHER: &str = r#"
         fails_inside() + n
     }
 
+    async fn fails_later(n) {
+        fails(n) + 1
+    }
+
     fn sums(n) {
         let sum = 0;
 
@@ -68,6 +78,7 @@ const OTHER: &str = r#"
     pub fn function(name) {
         match name {
             "fails" => fails,
+            "fails_later" => fails_later,
             "sums" => sums,
             "waits" => waits,
         }
@@ -75,6 +86,18 @@ const OTHER: &str = r#"
 
     pub fn through(f) {
         move |n| f(n) + 100
+    }
+
+    pub fn apply_to(f, n) {
+        f(n) + 1
+    }
+
+    fn apply(f, n) {
+        f(n) + 10
+    }
+
+    pub fn applied(f) {
+        move |n| apply(f, n) + 100
     }
 "#;
 
@@ -223,12 +246,6 @@ fn an_error_leaves_the_machine_with_its_own_unit() -> Result<()> {
 /// happen before the error has recorded where that was.
 #[test]
 fn an_error_refers_to_the_unit_it_happened_in() -> Result<()> {
-    fn function_at(unit: &Unit, ip: usize) -> Option<String> {
-        let debug = unit.debug_info()?;
-        let (_, hash) = debug.functions_rev.range(..=ip).next_back()?;
-        Some(debug.functions.get(hash)?.path.to_string())
-    }
-
     each(|own, [a, _]| {
         let f = function(a, "fails")?;
         let error = own.vm.call(["calls"], (f, 1i64)).unwrap_err();
@@ -236,13 +253,220 @@ fn an_error_refers_to_the_unit_it_happened_in() -> Result<()> {
 
         let location = error.first_location().expect("a location");
         assert!(Arc::ptr_eq(&location.unit, a.unit()));
-        assert_eq!(
-            function_at(&location.unit, location.ip).as_deref(),
-            Some("fails_inside")
-        );
-        assert_eq!(location.frames.len(), 2);
+        assert_eq!(function_at(&location.unit, location.ip), "fails_inside");
         Ok(())
     })
+}
+
+/// The name of the function which the instruction is in.
+fn function_at(unit: &Unit, ip: usize) -> String {
+    let debug = unit.debug_info().expect("debug info");
+    let (_, hash) = debug
+        .functions_rev
+        .range(..=ip)
+        .next_back()
+        .expect("a function");
+    debug.functions[hash].path.to_string()
+}
+
+/// For each location, the unit it is in, what its instruction was compiled from
+/// and the functions which are running, innermost first.
+fn trace(error: &VmError, units: &[(&str, &Arc<Unit>, &str)]) -> Vec<String> {
+    let it = error.stacktrace().iter();
+
+    it.map(|l| {
+        let (name, _, source) = units
+            .iter()
+            .find(|(_, unit, _)| Arc::ptr_eq(&l.unit, unit))
+            .expect("a known unit");
+
+        let debug = l.unit.debug_info().expect("debug info");
+        let inst = debug.instruction_at(l.ip).expect("an instruction");
+
+        let functions = [l.ip]
+            .into_iter()
+            .chain(l.frames.iter().rev().map(|f| f.ip))
+            .map(|ip| function_at(&l.unit, ip))
+            .collect::<Vec<_>>();
+
+        format!(
+            "{name}: `{}` in {}",
+            &source[inst.span.range()],
+            functions.join(" < ")
+        )
+    })
+    .collect()
+}
+
+/// The callers of a function from another unit have to be looked up in the unit
+/// they belong to, or the backtrace names unrelated lines.
+#[test]
+fn an_error_has_a_location_for_each_unit() -> Result<()> {
+    each(|own, [a, b]| {
+        let f = function(a, "fails")?;
+        let error = own.vm.call(["nested"], (f.clone(), 1i64)).unwrap_err();
+        let units = [
+            ("own", &own.unit, OWN),
+            ("a", a.unit(), OTHER),
+            ("b", b.unit(), OTHER),
+        ];
+
+        assert_eq!(
+            trace(&error, &units),
+            [
+                "a: `panic!(\"failed in {NAME}\")` in fails_inside < fails",
+                "own: `f(n)` in calls < nested",
+            ]
+        );
+
+        let f = b.call(["applied"], (f,))?;
+        let error = own.vm.call(["nested"], (f, 1i64)).unwrap_err();
+        let units = [
+            ("own", &own.unit, OWN),
+            ("a", a.unit(), OTHER),
+            ("b", b.unit(), OTHER),
+        ];
+
+        assert_eq!(
+            trace(&error, &units),
+            [
+                "a: `panic!(\"failed in {NAME}\")` in fails_inside < fails",
+                "b: `f(n)` in apply < applied::$0::$0",
+                "own: `f(n)` in calls < nested",
+            ]
+        );
+        Ok(())
+    })
+}
+
+#[test]
+fn an_error_in_a_single_unit_has_one_location() -> Result<()> {
+    each(|_, [a, _]| {
+        let f = function(a, "fails")?;
+        let f = a.call(["applied"], (f,))?;
+        let error = a.call(["apply_to"], (f, 1i64)).unwrap_err();
+
+        assert_eq!(
+            trace(&error, &[("a", a.unit(), OTHER)]),
+            ["a: `panic!(\"failed in {NAME}\")` in fails_inside < fails < apply < applied::$0::$0 < apply_to"]
+        );
+        assert_eq!(error.stacktrace()[0].frames.len(), 4);
+        Ok(())
+    })
+}
+
+/// An async function runs in a machine of its own, which records where it was
+/// before the machine which awaits it does.
+#[test]
+fn an_error_while_awaiting_has_a_location_for_each_unit() -> Result<()> {
+    each(|own, [a, _]| {
+        let f = function(a, "fails_later")?;
+        let error = block_on(own.vm.async_call(["awaits"], (f, 1i64))).unwrap_err();
+
+        assert_eq!(
+            trace(&error, &[("own", &own.unit, OWN), ("a", a.unit(), OTHER)]),
+            [
+                "a: `panic!(\"failed in {NAME}\")` in fails_inside < fails < fails_later",
+                "own: `f(n).await` in awaits",
+            ]
+        );
+        Ok(())
+    })
+}
+
+/// A chained error refers to a location by its index, which is that of the one
+/// recorded next.
+#[cfg(feature = "emit")]
+#[test]
+fn a_chained_error_refers_to_the_location_after_those_of_every_unit() -> Result<()> {
+    each(|own, [a, b]| {
+        let f = function(a, "fails")?;
+        let error = own.vm.call(["calls"], (f, 1i64)).unwrap_err();
+        assert_eq!(error.stacktrace().len(), 2);
+
+        let error = error.with_error(VmErrorKind::Overflow);
+        let error = VmError::with_vm(Err::<(), _>(error), b, &[]).unwrap_err();
+
+        let location = &error.stacktrace()[error.chain()[0].index()];
+        assert!(Arc::ptr_eq(&location.unit, b.unit()));
+
+        let location = &error.stacktrace()[error.error().index()];
+        assert!(Arc::ptr_eq(&location.unit, a.unit()));
+        Ok(())
+    })
+}
+
+/// The sources are those of a single compilation, so those of another unit
+/// might be missing or be something else entirely.
+#[cfg(feature = "emit")]
+#[test]
+fn emitting_an_error_prints_the_callers_of_another_unit() -> Result<()> {
+    fn layout(sources: &[&str]) -> Result<Sources> {
+        let mut out = Sources::new();
+
+        for (name, source) in ["own", "other"].into_iter().zip(sources) {
+            out.insert(Source::new(name, source)?)?;
+        }
+
+        Ok(out)
+    }
+
+    let emit = |error: &VmError, sources: &[&str]| -> Result<_> {
+        let mut buffer = crate::termcolor::Buffer::no_color();
+        let result = error.emit(&mut buffer, &layout(sources)?);
+        let output = rust_alloc::string::String::from_utf8(buffer.into_inner())?;
+        Ok((result, output))
+    };
+
+    let context = Context::with_default_modules()?;
+    let runtime = Arc::try_new(context.runtime()?)?;
+
+    let machine = |sources: &[&str]| -> Result<Vm> {
+        let mut sources = layout(sources)?;
+        let unit = crate::prepare(&mut sources)
+            .with_context(&context)
+            .build()?;
+        let unit = Arc::try_new(unit)?;
+        let globals = Globals::new(unit.clone())?;
+        Ok(Vm::new(runtime.clone(), unit).with_globals(globals))
+    };
+
+    let own_source = "pub fn calls(f) {\n    f() + 1\n}\n\npub fn nested(f) {\n    calls(f) + 2\n}";
+    let other_source = "\n\n\n\n\n\n\n\nfn fails() {\n    panic!(\"failed\")\n}\n\npub fn get() {\n    || fails() + 3\n}";
+
+    let mut own = machine(&[own_source, ""])?;
+    let mut other = machine(&["", other_source])?;
+
+    let f = other.call(["get"], ())?;
+    let error = own.call(["nested"], (f,)).unwrap_err();
+
+    let (result, output) = emit(&error, &[own_source, other_source])?;
+    result?;
+
+    let (_, backtrace) = output.split_once("Backtrace:\n").expect("a backtrace");
+    let lines = backtrace
+        .lines()
+        .filter(|line| line.ends_with(':'))
+        .map(|line| line.rsplitn(3, ':').last().unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        lines,
+        ["other:10", "other:14", "own:2", "own:6"],
+        "{output}"
+    );
+
+    // The source of where it happened is missing.
+    assert!(emit(&error, &[own_source])?.0.is_err());
+    assert!(emit(&error, &[])?.0.is_err());
+
+    for n in 0..200 {
+        for c in ["a", "\n", "\u{e5}", "\u{1f600}", "\r\n\t"] {
+            let source = c.repeat(n);
+            emit(&error, &[&source, &source])?.0?;
+        }
+    }
+
+    Ok(())
 }
 
 #[test]

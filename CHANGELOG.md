@@ -340,6 +340,10 @@ host which has some should pass it to `Vm::with_seed`.
 - A function from another unit which shares its runtime context with the caller
   returns to the caller. The caller used to continue with the instructions of
   the other unit.
+- The backtrace of an error which happens in a function from another unit names
+  the right lines for its callers. `VmError::stacktrace` has one location for
+  each unit, where the callers used to be looked up in the unit of the function
+  which failed.
 
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be
