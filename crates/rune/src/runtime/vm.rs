@@ -23,7 +23,8 @@ use super::{
     RangeInclusive, RangeTo, RangeToInclusive, Repr, RttiKind, RuntimeContext, Select,
     SelectFuture, Stack, StoreError, Stream, Type, TypeHash, TypeInfo, TypeOf, Unit,
     UnitConstContext, UnitFn, UnitStorage, Value, Vec, VmDiagnostics, VmDiagnosticsObj, VmError,
-    VmErrorKind, VmExecution, VmHalt, VmIntegerRepr, VmOutcome, VmSendExecution, Worklist,
+    VmErrorKind, VmExecution, VmHalt, VmIntegerRepr, VmOutcome, VmRandom, VmSendExecution,
+    Worklist,
 };
 
 /// Helper to take a value, replacing the old one with empty.
@@ -112,6 +113,8 @@ pub struct Vm {
     call_frames: alloc::Vec<CallFrame>,
     /// Storage for static items declared by the unit.
     globals: Globals,
+    /// What the hashing done by scripts is keyed with.
+    random: VmRandom,
     /// The values which are waiting to be taken apart.
     ///
     /// The machine keeps this for as long as it lives, so that the memory it
@@ -128,8 +131,20 @@ impl Vm {
     /// See [`unit_mut`] and [`context_mut`] documentation for information on
     /// how to re-use existing [`Vm`]'s.
     ///
+    /// # Hashing
+    ///
+    /// The hashing done by scripts is seeded with randomness provided by the
+    /// operating system, which makes it hard to come up with keys that collide
+    /// on purpose. This needs the `std` feature. Without it the machine still
+    /// works, but hashes are predictable, so a host which has a source of
+    /// randomness of its own should pass a seed to [`with_seed`].
+    ///
+    /// Re-using a machine does not start its random state over, so every map it
+    /// constructs is still keyed differently.
+    ///
     /// [`unit_mut`]: Vm::unit_mut
     /// [`context_mut`]: Vm::context_mut
+    /// [`with_seed`]: Vm::with_seed
     pub const fn new(context: Arc<RuntimeContext>, unit: Arc<Unit>) -> Self {
         Self::with_stack(context, unit, Stack::new())
     }
@@ -139,7 +154,11 @@ impl Vm {
     /// The virtual machine starts out without any storage for static items. If
     /// the unit declares any, use [`with_globals`] to configure it.
     ///
+    /// Hashing is seeded as described in [`Vm::new`], so it is predictable
+    /// without the `std` feature unless a seed is passed to [`with_seed`].
+    ///
     /// [`with_globals`]: Vm::with_globals
+    /// [`with_seed`]: Vm::with_seed
     pub const fn with_stack(context: Arc<RuntimeContext>, unit: Arc<Unit>, stack: Stack) -> Self {
         Self {
             context,
@@ -149,6 +168,7 @@ impl Vm {
             stack,
             call_frames: alloc::Vec::new(),
             globals: Globals::empty(),
+            random: VmRandom::new(),
             worklist: Worklist::new(),
         }
     }
@@ -194,6 +214,86 @@ impl Vm {
     pub fn with_globals(mut self, globals: Globals) -> Self {
         self.globals = globals;
         self
+    }
+
+    /// Seed the hashing done by scripts with the given number, making it
+    /// reproducible.
+    ///
+    /// This decides what `std::ops::hash` returns and the order in which a
+    /// `HashMap` or `HashSet` is iterated. Two machines with the same seed which
+    /// do the same things agree on both, as long as they run the same build of
+    /// Rune. By default every machine is seeded randomly, see [`Vm::new`].
+    ///
+    /// Use this before the machine has run. The machines and functions it has
+    /// already produced keep the state they have.
+    ///
+    /// # Security
+    ///
+    /// Anyone who knows the seed can come up with keys which collide, and if a
+    /// script puts those in a map then every operation on it takes time linear
+    /// in its size. That time is spent inside of a native function, so it is not
+    /// charged to the [budget]. Only use a seed which is known if the input is
+    /// trusted. If what is missing is a source of randomness, generate a seed
+    /// per machine and keep it secret.
+    ///
+    /// [budget]: crate::runtime::budget
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rune::{Context, Vm};
+    /// use rune::sync::Arc;
+    ///
+    /// let context = Context::with_default_modules()?;
+    /// let runtime = Arc::try_new(context.runtime()?)?;
+    ///
+    /// let mut sources = rune::sources! {
+    ///     entry => {
+    ///         pub fn main() {
+    ///             std::ops::hash("Hello World")
+    ///         }
+    ///     }
+    /// };
+    ///
+    /// let unit = rune::prepare(&mut sources).with_context(&context).build()?;
+    /// let unit = Arc::try_new(unit)?;
+    ///
+    /// let mut a = Vm::new(runtime.clone(), unit.clone()).with_seed(42);
+    /// let mut b = Vm::new(runtime, unit).with_seed(42);
+    ///
+    /// let a: u64 = rune::from_value(a.call(["main"], ())?)?;
+    /// let b: u64 = rune::from_value(b.call(["main"], ())?)?;
+    /// assert_eq!(a, b);
+    /// # Ok::<_, rune::support::Error>(())
+    /// ```
+    #[inline]
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.random = VmRandom::seeded(seed);
+        self
+    }
+
+    /// Use a fixed seed for the hashing done by scripts.
+    ///
+    /// This is the same as calling [`with_seed`] with zero, and the security
+    /// considerations described there apply: the seed is known to everyone.
+    ///
+    /// [`with_seed`]: Vm::with_seed
+    #[inline]
+    pub fn without_randomness(self) -> Self {
+        self.with_seed(0)
+    }
+
+    /// Replace the random state, which is how a machine shares the one it has
+    /// with the machines it gives rise to.
+    #[inline]
+    pub(crate) fn with_random(mut self, random: VmRandom) -> Self {
+        self.random = random;
+        self
+    }
+
+    #[inline]
+    pub(crate) fn random(&self) -> &VmRandom {
+        &self.random
     }
 
     /// Construct a vm with a default empty [RuntimeContext]. This is useful
@@ -455,6 +555,9 @@ impl Vm {
     ) -> Result<VmExecution<&mut Self>, VmError> {
         self.set_entrypoint(name, args.count())?;
         args.into_stack(&mut self.stack)?;
+        // Set up so that `VmExecution::into_owned`, which cannot fail, has
+        // something to share.
+        self.random.source()?;
         Ok(VmExecution::new(self))
     }
 
@@ -1146,7 +1249,8 @@ impl Vm {
         if let Some(at) = out.as_addr() {
             let stack = values.iter_mut().map(take).try_collect::<Stack>()?;
             let mut vm = Self::with_stack(self.context.clone(), self.unit.clone(), stack)
-                .with_globals(self.globals.clone());
+                .with_globals(self.globals.clone())
+                .with_random(self.random.share()?);
             vm.ip = offset;
             let value = Value::try_from(Generator::new(vm))?;
             self.worklist.replace(self.stack.at_mut(at)?, value);
@@ -1172,7 +1276,8 @@ impl Vm {
         if let Some(at) = out.as_addr() {
             let stack = values.iter_mut().map(take).try_collect::<Stack>()?;
             let mut vm = Self::with_stack(self.context.clone(), self.unit.clone(), stack)
-                .with_globals(self.globals.clone());
+                .with_globals(self.globals.clone())
+                .with_random(self.random.share()?);
             vm.ip = offset;
             let value = Value::try_from(Stream::new(vm))?;
             self.worklist.replace(self.stack.at_mut(at)?, value);
@@ -1198,7 +1303,8 @@ impl Vm {
         if let Some(at) = out.as_addr() {
             let stack = values.iter_mut().map(take).try_collect::<Stack>()?;
             let mut vm = Self::with_stack(self.context.clone(), self.unit.clone(), stack)
-                .with_globals(self.globals.clone());
+                .with_globals(self.globals.clone())
+                .with_random(self.random.share()?);
             vm.ip = offset;
             let future = Future::from_execution(vm.into_execution())?;
             let value = Value::try_from(future)?;
@@ -2150,7 +2256,11 @@ impl Vm {
                 return Err(VmErrorKind::MissingContextFunction { hash });
             };
 
-            return Ok(Function::from_handler(handler.clone(), hash));
+            return Ok(Function::from_handler(
+                handler.clone(),
+                self.random.source()?.clone(),
+                hash,
+            ));
         };
 
         let f = match info {
@@ -2160,6 +2270,7 @@ impl Vm {
                 self.context.clone(),
                 self.unit.clone(),
                 self.globals.clone(),
+                self.random.source()?.clone(),
                 *offset,
                 *call,
                 *args,
@@ -2952,6 +3063,7 @@ impl Vm {
             self.context.clone(),
             self.unit.clone(),
             self.globals.clone(),
+            self.random.source()?.clone(),
             *offset,
             *call,
             *args,
@@ -3158,6 +3270,7 @@ impl Vm {
             self.context.clone(),
             self.unit.clone(),
             self.globals.clone(),
+            &self.random,
             None,
         );
         f()
@@ -3178,12 +3291,17 @@ impl Vm {
             None => None,
         };
 
+        // NB: kept outside of the machine, since the environment refers to it
+        // while the machine is being mutated.
+        let random = self.random.share()?;
+
         // NB: set up environment so that native function can access context and
         // unit.
         let _guard = runtime::env::Guard::new(
             self.context.clone(),
             self.unit.clone(),
             self.globals.clone(),
+            &random,
             diagnostics,
         );
 
@@ -3500,6 +3618,9 @@ impl TryClone for Vm {
             stack: self.stack.try_clone()?,
             call_frames: self.call_frames.try_clone()?,
             globals: self.globals.clone(),
+            // A machine which has run shares its state with its copies, so that
+            // they do not key their tables the same way.
+            random: self.random.clone(),
             // What is waiting to be taken apart belongs to the machine which
             // was taking it apart, not to a copy of it.
             worklist: Worklist::new(),

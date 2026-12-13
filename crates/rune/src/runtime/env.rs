@@ -18,7 +18,7 @@ use rust_alloc::rc::Rc;
 
 use crate::runtime::globals::GlobalsInner;
 use crate::runtime::vm_diagnostics::VmDiagnosticsObj;
-use crate::runtime::{Globals, RuntimeContext, Unit, VmError, VmErrorKind};
+use crate::runtime::{Globals, RuntimeContext, Unit, VmError, VmErrorKind, VmRandom};
 use crate::sync::Arc;
 
 /// Access shared parts of the environment.
@@ -27,7 +27,7 @@ use crate::sync::Arc;
 /// recursively accessed.
 pub(crate) fn shared<F, T>(c: F) -> Result<T, VmError>
 where
-    F: FnOnce(&Arc<RuntimeContext>, &Arc<Unit>, &Globals) -> Result<T, VmError>,
+    F: FnOnce(&Arc<RuntimeContext>, &Arc<Unit>, &Globals, &VmRandom) -> Result<T, VmError>,
 {
     let env = self::no_std::rune_env_get();
 
@@ -35,6 +35,7 @@ where
         context: Some(context),
         unit: Some(unit),
         globals,
+        random: Some(random),
         ..
     } = env
     else {
@@ -48,7 +49,55 @@ where
         unsafe { ManuallyDrop::new(Arc::from_raw_in(context.as_ptr().cast_const(), Global)) };
     let unit = unsafe { ManuallyDrop::new(Arc::from_raw_in(unit.as_ptr().cast_const(), Global)) };
     let globals = unsafe { ManuallyDrop::new(globals_from_raw(globals)) };
-    c(&context, &unit, &globals)
+    // Safety: the random state outlives the guard which registered it.
+    let random = unsafe { random.as_ref() };
+    c(&context, &unit, &globals, random)
+}
+
+/// Access the random state of the machine which is running, if there is one.
+pub(crate) fn random<F, T>(c: F) -> T
+where
+    F: FnOnce(Option<&VmRandom>) -> T,
+{
+    let env = self::no_std::rune_env_get();
+    // Safety: the random state outlives the guard which registered it.
+    c(env.random.map(|random| unsafe { random.as_ref() }))
+}
+
+/// Register a random state for a native function which is called without a
+/// machine running, leaving the rest of the environment as it is.
+///
+/// If a machine is running then its state is the one which is used, so this
+/// does nothing.
+///
+/// # Safety
+///
+/// The returned guard must be dropped before the random state is.
+pub(crate) unsafe fn enter_random(random: &VmRandom) -> EnterRandom {
+    let mut env = self::no_std::rune_env_get();
+    let entered = env.random.is_none();
+
+    if entered {
+        env.random = Some(NonNull::from(random));
+        self::no_std::rune_env_replace(env);
+    }
+
+    EnterRandom { entered }
+}
+
+/// The guard returned by [`enter_random`].
+pub(crate) struct EnterRandom {
+    entered: bool,
+}
+
+impl Drop for EnterRandom {
+    fn drop(&mut self) {
+        if self.entered {
+            let mut env = self::no_std::rune_env_get();
+            env.random = None;
+            self::no_std::rune_env_replace(env);
+        }
+    }
 }
 
 /// Call the given closure with access to the checked environment accessing it
@@ -125,6 +174,7 @@ impl Guard {
         context: Arc<RuntimeContext>,
         unit: Arc<Unit>,
         globals: Globals,
+        random: &VmRandom,
         diagnostics: Option<NonNull<VmDiagnosticsObj>>,
     ) -> Guard {
         let (context, Global) = Arc::into_raw_with_allocator(context);
@@ -149,6 +199,7 @@ impl Guard {
                 context: Some(NonNull::new_unchecked(context.cast_mut())),
                 unit: Some(NonNull::new_unchecked(unit.cast_mut())),
                 globals,
+                random: Some(NonNull::from(random)),
                 diagnostics,
                 depth,
                 executions,
@@ -185,6 +236,8 @@ struct Env {
     context: Option<NonNull<RuntimeContext>>,
     unit: Option<NonNull<Unit>>,
     globals: Option<NonNull<GlobalsInner>>,
+    /// Borrowed from whoever registered it, unlike what comes before it.
+    random: Option<NonNull<VmRandom>>,
     diagnostics: Option<NonNull<VmDiagnosticsObj>>,
     /// How deeply the walk over a value in progress has descended.
     ///
@@ -202,6 +255,7 @@ impl Env {
             context: None,
             unit: None,
             globals: None,
+            random: None,
             diagnostics: None,
             depth: 0,
             executions: 0,

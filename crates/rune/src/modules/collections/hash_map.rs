@@ -74,6 +74,10 @@ pub fn module() -> Result<Module, ContextError> {
 /// purpose. Without that feature the seeds are not random, and a map offers no
 /// protection against such keys.
 ///
+/// A host can also choose the seed of a virtual machine, which makes the order
+/// the same every time a program does the same things. A map in such a machine
+/// offers no protection against someone who knows the seed.
+///
 /// It is required that the keys implement the `EQ` and `HASH` protocols. If
 /// you implement these yourself, it is important that the following property
 /// holds:
@@ -143,10 +147,10 @@ impl HashMap {
     /// let map = HashMap::new();
     /// ```
     #[rune::function(keep, path = Self::new)]
-    fn new() -> Self {
-        Self {
-            table: Table::new(),
-        }
+    fn new() -> Result<Self, VmError> {
+        Ok(Self {
+            table: Table::new()?,
+        })
     }
 
     /// Creates an empty [`HashMap`] with at least the specified capacity.
@@ -484,7 +488,7 @@ impl HashMap {
         mut it: Iterator,
         caller: &mut dyn ProtocolCaller,
     ) -> Result<Self, VmError> {
-        let mut map = Self::new();
+        let mut map = Self::new()?;
 
         while let Some(value) = it.next()? {
             let (key, value) = <(Value, Value)>::from_value(value)?;

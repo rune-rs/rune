@@ -40,20 +40,6 @@ use rune::{Diagnostics, Vm};
 
 rune::no_std::static_env!();
 
-use critical_section::RawRestoreState;
-
-struct MyCriticalSection;
-
-critical_section::set_impl!(MyCriticalSection);
-
-// SAFETY: In this instance, we might assume that the application is
-// single-threaded. So no critical sections are used in practice. Therefore a
-// dummy implementation is used.
-unsafe impl critical_section::Impl for MyCriticalSection {
-    unsafe fn acquire() -> RawRestoreState {}
-    unsafe fn release(_: RawRestoreState) {}
-}
-
 #[no_mangle]
 extern "C" fn main(_argc: c_int, _argv: *const *const u8) -> c_int {
     match inner_main() {

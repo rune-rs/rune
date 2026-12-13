@@ -602,6 +602,8 @@ mod vm_general;
 #[cfg(not(miri))]
 mod vm_not_used;
 #[cfg(not(miri))]
+mod vm_random;
+#[cfg(not(miri))]
 mod vm_result;
 #[cfg(not(miri))]
 mod vm_select;

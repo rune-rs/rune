@@ -9,6 +9,7 @@ pub struct RawEnv {
     pub(crate) context: Option<NonNull<()>>,
     pub(crate) unit: Option<NonNull<()>>,
     pub(crate) globals: Option<NonNull<()>>,
+    pub(crate) random: Option<NonNull<()>>,
     pub(crate) diagnostics: Option<NonNull<()>>,
     /// How deeply the walk over a value in progress has descended, which has to
     /// be stored along with the rest of the environment since a walk which goes
@@ -27,6 +28,7 @@ impl RawEnv {
             context: None,
             unit: None,
             globals: None,
+            random: None,
             diagnostics: None,
             depth: 0,
             executions: 0,

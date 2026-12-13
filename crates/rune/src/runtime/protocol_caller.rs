@@ -57,7 +57,7 @@ impl ProtocolCaller for EnvProtocolCaller {
             Ok(())
         }
 
-        crate::runtime::env::shared(|context, unit, globals| {
+        crate::runtime::env::shared(|context, unit, globals, random| {
             let count = args.count() + 1;
             let hash = Hash::associated_function(target.type_hash(), protocol.hash);
 
@@ -74,7 +74,8 @@ impl ProtocolCaller for EnvProtocolCaller {
                 stack.push(target)?;
                 args.push_to_stack(&mut stack)?;
                 let mut vm = Vm::with_stack(context.clone(), unit.clone(), stack)
-                    .with_globals(globals.clone());
+                    .with_globals(globals.clone())
+                    .with_random(random.share()?);
                 vm.set_ip(*offset);
                 return Ok(CallResultOnly::Ok(call.call_with_vm(vm)?));
             }

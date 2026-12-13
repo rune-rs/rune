@@ -302,7 +302,8 @@ impl VmExecution<&mut Vm> {
     pub fn into_owned(self) -> VmExecution<Vm> {
         let stack = take(self.vm.stack_mut());
         let head = Vm::with_stack(self.vm.context().clone(), self.vm.unit().clone(), stack)
-            .with_globals(self.vm.globals().clone());
+            .with_globals(self.vm.globals().clone())
+            .with_random(self.vm.random().clone());
 
         VmExecution {
             vm: head,
@@ -656,7 +657,8 @@ impl VmResumeOwned {
     pub(crate) fn take_vm(&mut self) -> Vm {
         let vm = &mut self.execution.vm;
 
-        let replacement = Vm::new(vm.context().clone(), vm.unit().clone());
+        let replacement =
+            Vm::new(vm.context().clone(), vm.unit().clone()).with_random(vm.random().clone());
         replace(vm, replacement)
     }
 }

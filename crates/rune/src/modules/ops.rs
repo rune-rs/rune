@@ -4,21 +4,17 @@ pub mod generator;
 
 use core::cmp::Ordering;
 
-use once_cell::sync::OnceCell;
 use rune::item;
 
 use crate as rune;
-use crate::alloc::hash_map::RandomState;
 use crate::runtime::range::RangeIter;
 use crate::runtime::range_from::RangeFromIter;
 use crate::runtime::range_inclusive::RangeInclusiveIter;
 use crate::runtime::{
-    ControlFlow, EnvProtocolCaller, Function, Hasher, Range, RangeFrom, RangeFull, RangeInclusive,
-    RangeTo, RangeToInclusive, Value, VmError,
+    hash_state, ControlFlow, EnvProtocolCaller, Function, Hasher, Range, RangeFrom, RangeFull,
+    RangeInclusive, RangeTo, RangeToInclusive, Value, VmError,
 };
 use crate::{ContextError, Module};
-
-static STATE: OnceCell<RandomState> = OnceCell::new();
 
 /// Overloadable operators and associated types.
 #[rune::module(::std::ops)]
@@ -324,7 +320,9 @@ fn cmp(lhs: Value, rhs: Value) -> Result<Ordering, VmError> {
 /// The hash is guaranteed to be stable within a single virtual machine
 /// invocation, but not across virtual machines. So returning the hash from one
 /// and calculating it in another using an identical value is not guaranteed to
-/// produce the same hash.
+/// produce the same hash, unless the host has given both the same seed.
+///
+/// This is not the hash which a `HashMap` or `HashSet` uses for the same value.
 ///
 /// # Panics
 ///
@@ -339,8 +337,7 @@ fn cmp(lhs: Value, rhs: Value) -> Result<Ordering, VmError> {
 /// ```
 #[rune::function(keep)]
 fn hash(value: Value) -> Result<u64, VmError> {
-    let state = STATE.get_or_init(RandomState::new);
-    let mut hasher = Hasher::new_with(state);
+    let mut hasher = Hasher::new_with(&hash_state()?);
 
     Value::hash_with(&value, &mut hasher, &mut EnvProtocolCaller)?;
 

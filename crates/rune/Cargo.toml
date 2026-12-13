@@ -28,8 +28,8 @@ byte-code = ["alloc", "musli02", "dep:musli", "musli/storage", "musli/std", "run
 capture-io = ["alloc", "parking_lot"]
 disable-io = ["alloc"]
 fmt = ["alloc", "anyhow"]
-std = ["alloc", "serde/std", "rune-core/std", "rune-alloc/std", "musli?/std", "musli-core02?/std", "once_cell/std", "anyhow?/std", "syntree/std", "tokio?/io-std"]
-alloc = ["rune-alloc/alloc", "rune-core/alloc", "once_cell/alloc", "serde?/alloc", "musli?/alloc", "musli-core02?/alloc"]
+std = ["alloc", "serde/std", "rune-core/std", "rune-alloc/std", "musli?/std", "musli-core02?/std", "anyhow?/std", "syntree/std", "tokio?/io-std"]
+alloc = ["rune-alloc/alloc", "rune-core/alloc", "serde?/alloc", "musli?/alloc", "musli-core02?/alloc"]
 musli02 = ["dep:musli-core02", "rune-core/musli02", "rune-alloc/musli02"]
 serde = ["dep:serde", "rune-alloc/serde", "relative-path?/serde"]
 
@@ -48,7 +48,6 @@ ryu = "1.0.13"
 serde = { version = "1.0.163", default-features = false, optional = true, features = ["derive", "rc"] }
 musli = { version = "0.2.0", default-features = false, optional = true }
 musli-core02 = { package = "musli-core", version = "0.2.0", default-features = false, optional = true }
-once_cell = { version = "1.18.0", default-features = false, features = ["critical-section"] }
 
 anyhow = { version = "1.0.71", default-features = false, optional = true }
 clap = { version = "4.2.7", features = ["derive"], optional = true }
