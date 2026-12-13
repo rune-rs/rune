@@ -63,25 +63,16 @@ pub fn module() -> Result<Module, ContextError> {
 
 /// A [hash map] implemented with quadratic probing and SIMD lookup.
 ///
-/// By default, [`HashMap`] uses a hashing algorithm selected to provide
-/// resistance against HashDoS attacks. The algorithm is randomly seeded, and a
-/// reasonable best-effort is made to generate this seed from a high quality,
-/// secure source of randomness provided by the host without blocking the
-/// program. Because of this, the randomness of the seed depends on the output
-/// quality of the system's random number coroutine when the seed is created. In
-/// particular, seeds generated when the system's entropy pool is abnormally low
-/// such as during system boot may be of a lower quality.
+/// Keys are hashed with [aHash], which is fast but not a cryptographic hash, and
+/// which might be replaced by another algorithm in the future. The hasher used by
+/// a map cannot be changed.
 ///
-/// The default hashing algorithm is currently SipHash 1-3, though this is
-/// subject to change at any point in the future. While its performance is very
-/// competitive for medium sized keys, other hashing algorithms will outperform
-/// it for small keys such as integers as well as large keys such as long
-/// strings, though those algorithms will typically *not* protect against
-/// attacks such as HashDoS.
-///
-/// The hashing algorithm can be replaced on a per-[`HashMap`] basis using the
-/// `default`, `with_hasher`, and `with_capacity_and_hasher` methods.
-/// There are many alternative [hashing algorithms available on crates.io].
+/// Every map is seeded differently, so the order in which one is iterated is
+/// arbitrary and can change from one run to the next. The seeds are derived from
+/// randomness provided by the operating system if Rune has been built with its
+/// `std` feature, which makes it hard to come up with keys that collide on
+/// purpose. Without that feature the seeds are not random, and a map offers no
+/// protection against such keys.
 ///
 /// It is required that the keys implement the `EQ` and `HASH` protocols. If
 /// you implement these yourself, it is important that the following property
@@ -110,7 +101,7 @@ pub fn module() -> Result<Module, ContextError> {
 /// talk] gives an overview of how the algorithm works.
 ///
 /// [hash map]: crate::collections#use-a-hashmap-when
-/// [hashing algorithms available on crates.io]: https://crates.io/keywords/hasher
+/// [aHash]: https://crates.io/crates/ahash
 /// [SwissTable]: https://abseil.io/blog/20180927-swisstables
 /// [here]: https://github.com/abseil/abseil-cpp/blob/master/absl/container/internal/raw_hash_set.h
 /// [CppCon talk]: https://www.youtube.com/watch?v=ncHmEUmJZf4

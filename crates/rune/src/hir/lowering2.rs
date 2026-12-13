@@ -3109,7 +3109,11 @@ fn object_kind<'hir>(
             assign.position = Some(meta.position);
         }
 
-        if let Some(field) = named.into_keys().next() {
+        if let Some(field) = fields
+            .iter()
+            .map(|f| f.name.as_ref())
+            .find(|name| named.contains_key(name))
+        {
             return Err(Error::new(
                 span,
                 ErrorKind::LitObjectMissingField {
@@ -4213,7 +4217,11 @@ fn expr_object<'hir>(
             assign.position = Some(meta.position);
         }
 
-        if let Some(field) = named.into_keys().next() {
+        if let Some(field) = fields
+            .iter()
+            .map(|f| f.name.as_ref())
+            .find(|name| named.contains_key(name))
+        {
             return Err(Error::new(
                 p.span(),
                 ErrorKind::LitObjectMissingField {

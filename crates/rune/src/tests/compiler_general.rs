@@ -72,6 +72,15 @@ fn test_bad_struct_declaration() {
         }
     };
 
+    // The first missing field in the order they are declared is the one
+    // reported.
+    assert_errors! {
+        "struct Foo { e, d, c, b, a } Foo { e: 12 }",
+        span!(29, 32), LitObjectMissingField { field, .. } => {
+            assert_eq!(field.as_ref(), "d");
+        }
+    };
+
     assert_errors! {
         "struct Foo { a, b } Foo { not_field: 12 }",
         span!(26, 35), LitObjectNotField { field, .. } => {

@@ -8,7 +8,7 @@ use crate as rune;
 use crate::alloc::borrow::Cow;
 use crate::alloc::fmt::TryWrite;
 use crate::alloc::prelude::*;
-use crate::alloc::{HashMap, String};
+use crate::alloc::{BTreeMap, String};
 use crate::compile::Prelude;
 use crate::doc::markdown;
 use crate::doc::{Artifacts, Context, Function, Kind, Meta, Signature, Visitor};
@@ -37,8 +37,8 @@ struct AutoCompleteCtx<'a> {
     ctx: &'a Context<'a>,
     extensions: bool,
     syntax_set: SyntaxSet,
-    fixed: HashMap<ItemBuf, Meta<'a>>,
-    instance: HashMap<ItemBuf, Meta<'a>>,
+    fixed: BTreeMap<ItemBuf, Meta<'a>>,
+    instance: BTreeMap<ItemBuf, Meta<'a>>,
     prelude: Prelude,
 }
 
@@ -48,8 +48,8 @@ impl<'a> AutoCompleteCtx<'a> {
             ctx,
             extensions,
             syntax_set: SyntaxSet::load_defaults_newlines(),
-            fixed: HashMap::new(),
-            instance: HashMap::new(),
+            fixed: BTreeMap::new(),
+            instance: BTreeMap::new(),
             prelude: Prelude::with_default_prelude().unwrap_or_default(),
         }
     }

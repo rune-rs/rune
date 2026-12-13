@@ -7,7 +7,7 @@ use core::fmt;
 
 use crate::alloc::fmt::TryWrite;
 use crate::alloc::prelude::*;
-use crate::alloc::{self, try_format, Box, HashMap, String, Vec};
+use crate::alloc::{self, try_format, BTreeMap, Box, HashMap, String, Vec};
 use crate::ast::{Span, Spanned};
 use crate::compile::meta;
 use crate::compile::{self, Assembly, AssemblyInst, ErrorKind, Location, Pool, WithSpan};
@@ -50,7 +50,7 @@ impl core::error::Error for LinkerError {}
 #[derive(Debug, Default)]
 pub(crate) struct UnitBuilder {
     /// Registered re-exports.
-    reexports: HashMap<Hash, Hash>,
+    reexports: BTreeMap<Hash, Hash>,
     /// Where functions are located in the collection of instructions.
     functions: hash::Map<UnitFn>,
     /// Function by address.
@@ -84,7 +84,7 @@ pub(crate) struct UnitBuilder {
     /// The current label count.
     label_count: usize,
     /// A collection of required function hashes.
-    required_functions: HashMap<Hash, Vec<(Span, SourceId)>>,
+    required_functions: BTreeMap<Hash, Vec<(Span, SourceId)>>,
     /// Debug info if available for unit.
     debug: Option<Box<DebugInfo>>,
     /// Constant values

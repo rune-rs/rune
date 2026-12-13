@@ -264,6 +264,18 @@ is. `rune doc` over the standard library now gives no warnings, down from 1524.
   `u32::MAX`.
 - The VS Code extension activates on any `.rn` file, not only in a folder with a
   `Rune.toml`, and is the default formatter for Rune.
+- The `std` feature of `rune-alloc` seeds its hashers with randomness from the
+  operating system, through the `runtime-rng` feature of `ahash`. The seeds were
+  constants before, so keys which collide in a script's `HashMap` or `HashSet`
+  could be prepared in advance. The iteration order of `Object` and of
+  `rune::alloc::HashMap` and `HashSet` was never specified, but now also differs
+  between runs of the same program, and with it the order of keys when an object
+  is printed or serialized. Builds without `std` are not affected. On
+  `wasm32-unknown-unknown` the randomness comes from JavaScript, so a host which
+  is not a JavaScript one has to build without `std`.
+- A struct literal missing several fields reports the first one in declaration
+  order, and link errors, completions and the output of `rune ace` are
+  consistently ordered.
 
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be
