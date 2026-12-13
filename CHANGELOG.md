@@ -344,6 +344,14 @@ host which has some should pass it to `Vm::with_seed`.
   the right lines for its callers. `VmError::stacktrace` has one location for
   each unit, where the callers used to be looked up in the unit of the function
   which failed.
+- A unit which formats a value with a specification that leaves out the width or
+  the precision, such as `{:?}`, can be decoded from what it is encoded as. The
+  `.rnc` file of such a script failed to load, so the script was compiled again
+  every time.
+- The instructions of a `ByteCodeUnit` can be read back. Each of them was
+  reported as being zero bytes long, so a unit using it as its storage executed
+  its first instruction forever, and iterating over the instructions never
+  ended.
 
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be

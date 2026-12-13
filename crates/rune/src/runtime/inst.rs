@@ -734,7 +734,9 @@ pub(crate) enum Kind {
     },
     /// Push a combined format specification and value onto the stack. The value
     /// used is the last value on the stack.
-    #[cfg_attr(feature = "musli02", musli(packed))]
+    //
+    // NB: not packed, since the specification has optional fields. A packed
+    // `None` is written as nothing, so it can't be told from what follows it.
     Format {
         /// Address of the value being formatted.
         addr: Address,
