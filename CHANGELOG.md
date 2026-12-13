@@ -235,6 +235,7 @@ host which has some should pass it to `Vm::with_seed`.
 - `rune::runtime::Globals` and `rune::runtime::GlobalsError`.
 - `Vm::with_globals`, `Vm::globals`, `Vm::globals_mut` and `Vm::is_same_globals`.
 - `Vm::with_seed` and `Vm::without_randomness`.
+- `VmExecution::unit`.
 - `Unit::globals_len` and `Unit::global_slot`.
 - `rune::runtime::DebugGlobal`, along with `DebugInfo::globals` and
   `DebugInfo::global`. When debug information is enabled the unit records the
@@ -323,6 +324,15 @@ host which has some should pass it to `Vm::with_seed`.
 - `VmExecution::into_owned` continues the execution from where it is. It used to
   start over from the first function in the unit, whichever one was being
   executed.
+- A `Vm` has its own context, unit and globals again however an execution which
+  borrows it ends. One which failed or was interrupted by the budget inside of a
+  function from another unit used to leave the machine with that unit, so that
+  every later call looked up its function there. This also means that
+  `VmExecution::vm` no longer exposes the other unit in between resumes. Use
+  `VmExecution::unit` to get the unit which the instruction pointer refers to.
+- A function from another unit which shares its runtime context with the caller
+  returns to the caller. The caller used to continue with the instructions of
+  the other unit.
 
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be

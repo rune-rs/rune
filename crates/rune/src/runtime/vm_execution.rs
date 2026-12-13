@@ -63,6 +63,22 @@ pub(crate) struct VmExecutionState {
     pub(crate) globals: Option<Globals>,
 }
 
+impl VmExecutionState {
+    fn restore(self, vm: &mut Vm) {
+        if let Some(context) = self.context {
+            *vm.context_mut() = context;
+        }
+
+        if let Some(unit) = self.unit {
+            *vm.unit_mut() = unit;
+        }
+
+        if let Some(globals) = self.globals {
+            *vm.globals_mut() = globals;
+        }
+    }
+}
+
 /// The execution environment for a virtual machine.
 ///
 /// When an execution is dropped, the stack of the stack of the head machine
@@ -74,6 +90,10 @@ pub struct VmExecution<T> {
     state: ExecutionState,
     /// Indicates the current stack of suspended contexts.
     states: Vec<VmExecutionState>,
+    /// What the function which is running belongs to, if that isn't what the
+    /// machine has. Only set while the execution isn't being driven, see
+    /// [`Driven`].
+    parked: Option<VmExecutionState>,
 }
 
 impl<T> VmExecution<T> {
@@ -84,16 +104,36 @@ impl<T> VmExecution<T> {
             vm,
             state: ExecutionState::Initial,
             states: Vec::new(),
+            parked: None,
         }
     }
 
     /// Get a reference to the current virtual machine.
+    ///
+    /// The machine has its own context, unit and globals, even if the execution
+    /// was interrupted inside of a function which belongs to another unit. The
+    /// instruction pointer is that of the interrupted function, so use
+    /// [`VmExecution::unit`] to look it up.
     #[inline]
     pub fn vm(&self) -> &Vm
     where
         T: AsRef<Vm>,
     {
         self.vm.as_ref()
+    }
+
+    /// Get the unit of the function which is being executed.
+    ///
+    /// This is the unit which [`Vm::ip`] and [`Vm::last_ip`] refer to. It
+    /// differs from [`Vm::unit`] if the execution was interrupted inside of a
+    /// function which belongs to another unit.
+    #[inline]
+    pub fn unit(&self) -> &Arc<Unit>
+    where
+        T: AsRef<Vm>,
+    {
+        let parked = self.parked.as_ref().and_then(|state| state.unit.as_ref());
+        parked.unwrap_or_else(|| self.vm.as_ref().unit())
     }
 
     /// Get a mutable reference the current virtual machine.
@@ -260,6 +300,10 @@ where
     #[tracing::instrument(skip_all)]
     pub(crate) fn push_state(&mut self, state: VmExecutionState) -> Result<(), VmError> {
         tracing::trace!("pushing suspended state");
+        // Nothing may fail once the state of the machine has been replaced,
+        // since what it had would be lost.
+        self.states.try_reserve(1)?;
+
         let vm = self.vm.as_mut();
         let context = state.context.map(|c| replace(vm.context_mut(), c));
         let unit = state.unit.map(|u| replace(vm.unit_mut(), u));
@@ -279,21 +323,73 @@ where
         tracing::trace!("popping suspended state");
 
         let state = self.states.pop().ok_or(VmErrorKind::NoRunningVm)?;
+        state.restore(self.vm.as_mut());
+        Ok(())
+    }
+
+    /// Give the machine back its own context, unit and globals, keeping those
+    /// of the function which is running for [`VmExecution::unpark`].
+    fn park(&mut self) {
+        if self.states.is_empty() {
+            return;
+        }
+
+        // What the machine had to begin with is in the first state which
+        // replaced it.
+        let context = self.states.iter().find_map(|s| s.context.as_ref());
+        let unit = self.states.iter().find_map(|s| s.unit.as_ref());
+        let globals = self.states.iter().find_map(|s| s.globals.as_ref());
+
         let vm = self.vm.as_mut();
 
-        if let Some(context) = state.context {
-            *vm.context_mut() = context;
-        }
+        self.parked = Some(VmExecutionState {
+            context: context.map(|c| replace(vm.context_mut(), c.clone())),
+            unit: unit.map(|u| replace(vm.unit_mut(), u.clone())),
+            globals: globals.map(|g| replace(vm.globals_mut(), g.clone())),
+        });
+    }
 
-        if let Some(unit) = state.unit {
-            *vm.unit_mut() = unit;
-        }
+    /// Undo [`VmExecution::park`].
+    fn unpark(&mut self) {
+        let Some(state) = self.parked.take() else {
+            return;
+        };
 
-        if let Some(globals) = state.globals {
-            *vm.globals_mut() = globals;
-        }
+        state.restore(self.vm.as_mut());
+    }
+}
 
-        Ok(())
+/// An execution which is being driven.
+///
+/// While a function which belongs to another unit runs, the machine has the
+/// context, unit and globals of that function. The machine might be borrowed,
+/// and nothing says that the execution is driven again, so it is given back its
+/// own however driving it ends.
+///
+/// This is not done by dropping the [`VmExecution`], since implementing `Drop`
+/// for it would extend how long it borrows the machine.
+struct Driven<'a, T>(&'a mut VmExecution<T>)
+where
+    T: AsMut<Vm>;
+
+impl<'a, T> Driven<'a, T>
+where
+    T: AsMut<Vm>,
+{
+    #[inline]
+    fn new(execution: &'a mut VmExecution<T>) -> Self {
+        execution.unpark();
+        Self(execution)
+    }
+}
+
+impl<T> Drop for Driven<'_, T>
+where
+    T: AsMut<Vm>,
+{
+    #[inline]
+    fn drop(&mut self) {
+        self.0.park();
     }
 }
 
@@ -303,24 +399,15 @@ impl VmExecution<&mut Vm> {
     /// The execution continues from where it is. The machine it borrowed is
     /// left empty, and can be used for another call.
     pub fn into_owned(self) -> VmExecution<Vm> {
-        // While a call into another unit is running the machine holds what
-        // belongs to that call. What the machine had to begin with is in the
-        // first state which replaced it.
-        let context = self.states.iter().find_map(|s| s.context.as_ref());
-        let unit = self.states.iter().find_map(|s| s.unit.as_ref());
-        let globals = self.states.iter().find_map(|s| s.globals.as_ref());
-
-        let empty = Vm::new(
-            context.unwrap_or(self.vm.context()).clone(),
-            unit.unwrap_or(self.vm.unit()).clone(),
-        )
-        .with_globals(globals.unwrap_or(self.vm.globals()).clone())
-        .with_random(self.vm.random().clone());
+        let empty = Vm::new(self.vm.context().clone(), self.vm.unit().clone())
+            .with_globals(self.vm.globals().clone())
+            .with_random(self.vm.random().clone());
 
         VmExecution {
             vm: replace(self.vm, empty),
             states: self.states,
             state: self.state,
+            parked: self.parked,
         }
     }
 }
@@ -401,6 +488,7 @@ where
             vm: self.vm.try_clone()?,
             state: self.state,
             states: self.states.try_clone()?,
+            parked: self.parked.try_clone()?,
         })
     }
 }
@@ -556,6 +644,9 @@ where
     // costs a native frame of its own, and a script decides how deeply it nests
     // them, so the nesting is bounded here rather than left to overflow.
     let _guard = async_vm_try!(env::enter_execution());
+
+    let driven = Driven::new(execution);
+    let execution = &mut *driven.0;
 
     if let Some(value) = init.take() {
         let state = replace(&mut execution.state, ExecutionState::Suspended);

@@ -1035,11 +1035,15 @@ where
         let same_globals =
             matches!(self.call, Call::Immediate if V::same_globals(&self.globals, vm));
 
-        vm.push_call_frame(self.offset, addr, args, Isolated::new(!same_context), out)?;
+        let same = same_context && same_unit && same_globals;
+
+        // Returning from the frame has to leave the machine if any of these
+        // were replaced, so that they are put back.
+        vm.push_call_frame(self.offset, addr, args, Isolated::new(!same), out)?;
         extra.into_stack(vm.stack_mut())?;
 
         // Fast path, just allocate a call frame and keep running.
-        if same_context && same_unit && same_globals {
+        if same {
             tracing::trace!("same context, unit and globals");
             return Ok(None);
         }

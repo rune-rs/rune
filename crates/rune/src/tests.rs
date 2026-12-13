@@ -604,6 +604,8 @@ mod vm_into_owned;
 #[cfg(not(miri))]
 mod vm_not_used;
 #[cfg(not(miri))]
+mod vm_other_unit;
+#[cfg(not(miri))]
 mod vm_random;
 #[cfg(not(miri))]
 mod vm_result;

@@ -137,8 +137,8 @@ fn returns_through_nested_call_frames() -> Result<()> {
     Ok(())
 }
 
-/// While a function which belongs to another unit runs, the machine holds that
-/// unit rather than its own, which is the one it has to be left with.
+/// An execution which is interrupted while a function which belongs to another
+/// unit runs has to take that unit with it, and leave the machine with its own.
 #[test]
 fn leaves_the_machine_with_its_own_unit() -> Result<()> {
     let mut other = machine(SOURCE)?;
@@ -150,10 +150,11 @@ fn leaves_the_machine_with_its_own_unit() -> Result<()> {
     let globals = vm.globals().clone();
 
     let mut execution = vm.execute(["calls"], (function, 10i64))?;
-    run_until(&mut execution, |e| !e.vm().is_same_unit(&unit))?;
+    run_until(&mut execution, |e| !e.vm().call_frames().is_empty())?;
 
     let mut execution = execution.into_owned();
-    assert!(execution.vm().is_same_unit(other.unit()));
+    assert!(execution.vm().is_same_unit(&unit));
+    assert!(Arc::ptr_eq(execution.unit(), other.unit()));
 
     assert!(vm.is_same(&context, &unit));
     assert!(vm.is_same_globals(&globals));
@@ -161,5 +162,6 @@ fn leaves_the_machine_with_its_own_unit() -> Result<()> {
 
     assert_eq!(from_value::<i64>(execution.complete()?)?, 1045);
     assert!(execution.vm().is_same(&context, &unit));
+    assert!(Arc::ptr_eq(execution.unit(), &unit));
     Ok(())
 }
