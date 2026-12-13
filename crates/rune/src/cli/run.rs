@@ -387,6 +387,7 @@ where
 
     while limit > 0 {
         let vm = execution.vm();
+        let unit = execution.unit();
         let ip = vm.ip();
         let mut o = io.stdout.lock();
 
@@ -394,11 +395,11 @@ where
             vm.with(|| writeln!(o, "yield: {value:?}"))?;
         }
 
-        if let Some((hash, signature)) = vm.unit().debug_info().and_then(|d| d.function_at(ip)) {
+        if let Some((hash, signature)) = unit.debug_info().and_then(|d| d.function_at(ip)) {
             writeln!(o, "fn {signature} ({hash}):")?;
         }
 
-        let debug = vm.unit().debug_info().and_then(|d| d.instruction_at(ip));
+        let debug = unit.debug_info().and_then(|d| d.instruction_at(ip));
 
         for label in debug.map(|d| d.labels.as_slice()).unwrap_or_default() {
             writeln!(o, "{label}:")?;
@@ -426,7 +427,7 @@ where
             }
         }
 
-        if let Some((inst, _)) = vm.unit().instruction_at(ip).map_err(VmError::from)? {
+        if let Some((inst, _)) = unit.instruction_at(ip).map_err(VmError::from)? {
             write!(o, "  {ip:04} = {inst}")?;
         } else {
             write!(o, "  {ip:04} = *out of bounds*")?;
