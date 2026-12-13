@@ -32,7 +32,10 @@ pub(super) fn complete_for_unit(
         return Ok(());
     };
 
-    for (hash, function) in debug_info.functions.iter() {
+    let mut functions = debug_info.functions.iter().try_collect::<Vec<_>>()?;
+    functions.sort_by(|(a_hash, a), (b_hash, b)| (&a.path, a_hash).cmp(&(&b.path, b_hash)));
+
+    for (hash, function) in functions {
         let func_name = function.try_to_string()?;
 
         if !func_name.starts_with(symbol) {
@@ -238,7 +241,10 @@ pub(super) fn complete_for_docs(
         .and_then(|unit| unit.debug_info())
         .map(|debug| &debug.functions);
 
-    for data in docs.data.values() {
+    let mut items = docs.data.values().try_collect::<Vec<_>>()?;
+    items.sort_by(|a, b| a.item.cmp(&b.item));
+
+    for data in items {
         let (kind, detail) = match &data.kind {
             Some(meta::Kind::Function {
                 associated: None,

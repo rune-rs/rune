@@ -314,7 +314,7 @@ pub struct Context {
     /// All available names in the context.
     names: Names,
     /// Registered crates.
-    crates: HashSet<Box<str>>,
+    crates: BTreeSet<Box<str>>,
     /// Constants visible in this context
     constants: hash::Map<ConstValueBuf>,
     /// Constant constructor.

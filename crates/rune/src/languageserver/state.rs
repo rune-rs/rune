@@ -1159,7 +1159,7 @@ pub(super) struct Workspace {
     /// The directory the client opened, if it named one.
     pub(super) root: Option<PathBuf>,
     /// Sources that might be modified.
-    sources: HashMap<Uri, ServerSource>,
+    sources: alloc::BTreeMap<Uri, ServerSource>,
     /// A source that has been removed.
     removed: Vec<Uri>,
 }
@@ -1181,7 +1181,7 @@ impl Workspace {
             docs: None,
         };
 
-        self.sources.try_insert(url, source)
+        Ok(self.sources.try_insert(url, source)?)
     }
 
     /// Get the source at the given url.
@@ -1530,12 +1530,12 @@ pub(super) enum DefinitionKind {
 
 #[derive(Default)]
 struct Visitor {
-    indexes: HashMap<SourceId, Index>,
+    indexes: alloc::BTreeMap<SourceId, Index>,
 }
 
 impl Visitor {
     /// Convert visitor back into an index.
-    pub(super) fn into_indexes(self) -> HashMap<SourceId, Index> {
+    pub(super) fn into_indexes(self) -> alloc::BTreeMap<SourceId, Index> {
         self.indexes
     }
 }
@@ -1643,13 +1643,13 @@ impl CompileVisitor for Visitor {
 }
 
 struct ScriptSourceLoader<'a> {
-    sources: &'a HashMap<Uri, ServerSource>,
+    sources: &'a alloc::BTreeMap<Uri, ServerSource>,
     base: compile::FileSourceLoader,
 }
 
 impl<'a> ScriptSourceLoader<'a> {
     /// Construct a new source loader.
-    pub(super) fn new(sources: &'a HashMap<Uri, ServerSource>) -> Self {
+    pub(super) fn new(sources: &'a alloc::BTreeMap<Uri, ServerSource>) -> Self {
         Self {
             sources,
             base: compile::FileSourceLoader::new(),
@@ -1729,13 +1729,13 @@ impl crate::compile::SourceLoader for ScriptSourceLoader<'_> {
 }
 
 struct WorkspaceSourceLoader<'a> {
-    sources: &'a HashMap<Uri, ServerSource>,
+    sources: &'a alloc::BTreeMap<Uri, ServerSource>,
     base: workspace::FileSourceLoader,
 }
 
 impl<'a> WorkspaceSourceLoader<'a> {
     /// Construct a new source loader.
-    pub(super) fn new(sources: &'a HashMap<Uri, ServerSource>) -> Self {
+    pub(super) fn new(sources: &'a alloc::BTreeMap<Uri, ServerSource>) -> Self {
         Self {
             sources,
             base: workspace::FileSourceLoader::new(),
