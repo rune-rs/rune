@@ -285,6 +285,13 @@ is. `rune doc` over the standard library now gives no warnings, down from 1524.
   order, and link errors, completions and the output of `rune ace` are
   consistently ordered.
 
+### Fixed
+
+- An `ItemBuf` can be deserialized with `serde` from what it serializes to, and
+  with it `DebugInfo` and anything else holding one. `Component` is now
+  represented like `ComponentRef`, such as `{"Str":"main"}`, instead of being
+  tagged with a `type` field, which could be neither written nor read.
+
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be
 written up; there are roughly 89 commits since 0.14.0.

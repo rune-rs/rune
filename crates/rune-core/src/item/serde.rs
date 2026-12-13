@@ -45,13 +45,13 @@ where
     where
         D: serde::Deserializer<'de>,
     {
-        deserializer.deserialize_bytes(BytesVisitor(PhantomData))
+        deserializer.deserialize_seq(ItemBufVisitor(PhantomData))
     }
 }
 
-struct BytesVisitor<A>(PhantomData<A>);
+struct ItemBufVisitor<A>(PhantomData<A>);
 
-impl<'de, A> de::Visitor<'de> for BytesVisitor<A>
+impl<'de, A> de::Visitor<'de> for ItemBufVisitor<A>
 where
     A: Allocator + Default,
 {
@@ -59,7 +59,7 @@ where
 
     #[inline]
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "item buffer deserialization to be implemented")
+        write!(f, "a sequence of item components")
     }
 
     #[inline]
