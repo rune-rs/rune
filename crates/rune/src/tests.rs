@@ -529,6 +529,8 @@ mod getter_setter;
 mod grammar_rejects;
 #[cfg(not(miri))]
 mod impl_consts;
+#[cfg(all(not(miri), feature = "serde"))]
+mod item_serde;
 #[cfg(not(miri))]
 mod iterator;
 #[cfg(not(miri))]

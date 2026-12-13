@@ -12,7 +12,6 @@ use crate::item::ComponentRef;
 /// have the indexes `1` and `2` respectively.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
-#[serde(rename_all = "snake_case", tag = "type")]
 pub enum Component {
     /// A crate component.
     Crate(Box<str>),
