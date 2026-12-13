@@ -600,6 +600,8 @@ mod vm_function_pointers;
 #[cfg(not(miri))]
 mod vm_general;
 #[cfg(not(miri))]
+mod vm_into_owned;
+#[cfg(not(miri))]
 mod vm_not_used;
 #[cfg(not(miri))]
 mod vm_random;

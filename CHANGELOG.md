@@ -320,6 +320,9 @@ host which has some should pass it to `Vm::with_seed`.
 - A `select` with a `default` branch no longer leaves a scope open. A block
   around one did not end the variables it declared, and an async block or a
   closure around one lost what it captured, both of which failed to compile.
+- `VmExecution::into_owned` continues the execution from where it is. It used to
+  start over from the first function in the unit, whichever one was being
+  executed.
 
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be

@@ -1,6 +1,6 @@
 use core::fmt;
 use core::future::Future;
-use core::mem::{replace, take};
+use core::mem::replace;
 use core::pin::{pin, Pin};
 use core::task::{ready, Context, Poll, RawWaker, RawWakerVTable, Waker};
 
@@ -299,14 +299,26 @@ where
 
 impl VmExecution<&mut Vm> {
     /// Convert the current execution into one which owns its virtual machine.
+    ///
+    /// The execution continues from where it is. The machine it borrowed is
+    /// left empty, and can be used for another call.
     pub fn into_owned(self) -> VmExecution<Vm> {
-        let stack = take(self.vm.stack_mut());
-        let head = Vm::with_stack(self.vm.context().clone(), self.vm.unit().clone(), stack)
-            .with_globals(self.vm.globals().clone())
-            .with_random(self.vm.random().clone());
+        // While a call into another unit is running the machine holds what
+        // belongs to that call. What the machine had to begin with is in the
+        // first state which replaced it.
+        let context = self.states.iter().find_map(|s| s.context.as_ref());
+        let unit = self.states.iter().find_map(|s| s.unit.as_ref());
+        let globals = self.states.iter().find_map(|s| s.globals.as_ref());
+
+        let empty = Vm::new(
+            context.unwrap_or(self.vm.context()).clone(),
+            unit.unwrap_or(self.vm.unit()).clone(),
+        )
+        .with_globals(globals.unwrap_or(self.vm.globals()).clone())
+        .with_random(self.vm.random().clone());
 
         VmExecution {
-            vm: head,
+            vm: replace(self.vm, empty),
             states: self.states,
             state: self.state,
         }
