@@ -24,6 +24,9 @@ use crate::{ContextError, Module};
 /// assert_eq!(object.hello, "World");
 /// ```
 ///
+/// The order in which an object is iterated is not specified. It differs between
+/// objects, also if they have the same keys.
+///
 /// # Examples
 ///
 /// ```rune

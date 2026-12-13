@@ -219,10 +219,16 @@ impl Vm {
     /// Seed the hashing done by scripts with the given number, making it
     /// reproducible.
     ///
-    /// This decides what `std::ops::hash` returns and the order in which a
-    /// `HashMap` or `HashSet` is iterated. Two machines with the same seed which
-    /// do the same things agree on both, as long as they run the same build of
-    /// Rune. By default every machine is seeded randomly, see [`Vm::new`].
+    /// This decides what `std::ops::hash` returns and the order in which an
+    /// `Object`, `HashMap` or `HashSet` is iterated. Two machines with the same
+    /// seed which do the same things agree on both, as long as they run the same
+    /// build of Rune. By default every machine is seeded randomly, see
+    /// [`Vm::new`].
+    ///
+    /// An [`Object`] is keyed when the first entry is inserted into it. One which
+    /// the host fills while no machine is running, such as one deserialized from
+    /// JSON, has random keys which the seed does not decide. Use [`Vm::with`] to
+    /// fill it as part of the machine.
     ///
     /// Use this before the machine has run. The machines and functions it has
     /// already produced keep the state they have.
@@ -230,11 +236,11 @@ impl Vm {
     /// # Security
     ///
     /// Anyone who knows the seed can come up with keys which collide, and if a
-    /// script puts those in a map then every operation on it takes time linear
-    /// in its size. That time is spent inside of a native function, so it is not
-    /// charged to the [budget]. Only use a seed which is known if the input is
-    /// trusted. If what is missing is a source of randomness, generate a seed
-    /// per machine and keep it secret.
+    /// script puts those in a map or an object then every operation on it takes
+    /// time linear in its size. That time is spent inside of a native function,
+    /// so it is not charged to the [budget]. Only use a seed which is known if
+    /// the input is trusted. If what is missing is a source of randomness,
+    /// generate a seed per machine and keep it secret.
     ///
     /// [budget]: crate::runtime::budget
     ///
