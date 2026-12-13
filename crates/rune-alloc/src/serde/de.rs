@@ -1,9 +1,10 @@
 use core::fmt;
 use core::marker::PhantomData;
 
-use serde::de::{Deserialize, Deserializer, Error, SeqAccess, Visitor};
+use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 
 use crate::boxed::Box;
+use crate::btree::map::BTreeMap;
 use crate::sync::Arc;
 use crate::vec::Vec;
 
@@ -194,5 +195,49 @@ where
     {
         let vec = Vec::<T>::deserialize(deserializer)?;
         Arc::try_from(vec).map_err(D::Error::custom)
+    }
+}
+
+impl<'de, K, V> Deserialize<'de> for BTreeMap<K, V>
+where
+    K: Deserialize<'de> + Ord,
+    V: Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct MapVisitor<K, V> {
+            marker: PhantomData<(K, V)>,
+        }
+
+        impl<'de, K, V> Visitor<'de> for MapVisitor<K, V>
+        where
+            K: Deserialize<'de> + Ord,
+            V: Deserialize<'de>,
+        {
+            type Value = BTreeMap<K, V>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a map")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut values = BTreeMap::new();
+
+                while let Some((key, value)) = map.next_entry()? {
+                    values.try_insert(key, value).map_err(A::Error::custom)?;
+                }
+
+                Ok(values)
+            }
+        }
+
+        deserializer.deserialize_map(MapVisitor {
+            marker: PhantomData,
+        })
     }
 }

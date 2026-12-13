@@ -65,7 +65,66 @@ pub struct Rtti {
     /// The item of the type.
     pub(crate) item: ItemBuf,
     /// Mapping from field names to their corresponding indexes.
+    ///
+    /// This is a hash map since every access of a field by name goes through
+    /// it, so it has to be put in order when it is encoded.
+    #[cfg_attr(
+        feature = "serde",
+        serde(serialize_with = "self::ordered_fields::serialize")
+    )]
+    #[cfg_attr(feature = "musli02", musli(with = self::ordered_fields))]
     pub(crate) fields: FieldMap<Box<str>, usize>,
+}
+
+/// Encodes fields ordered by name, since the order of a hash map differs from
+/// one process to the next.
+#[cfg(any(feature = "serde", feature = "musli02"))]
+mod ordered_fields {
+    #[cfg(feature = "musli02")]
+    use musli_core02::{Context, Decoder, Encoder};
+    #[cfg(feature = "serde")]
+    use serde::ser::{Error, Serialize, Serializer};
+
+    use crate::alloc::prelude::*;
+    use crate::alloc::{self, BTreeMap, Box};
+    use crate::runtime::FieldMap;
+
+    type Fields = FieldMap<Box<str>, usize>;
+
+    fn ordered(fields: &Fields) -> alloc::Result<BTreeMap<&str, usize>> {
+        fields
+            .iter()
+            .map(|(name, &index)| (name.as_ref(), index))
+            .try_collect()
+    }
+
+    #[cfg(feature = "serde")]
+    pub(super) fn serialize<S>(fields: &Fields, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        ordered(fields)
+            .map_err(S::Error::custom)?
+            .serialize(serializer)
+    }
+
+    #[cfg(feature = "musli02")]
+    pub(super) fn encode<E>(fields: &Fields, encoder: E) -> Result<(), E::Error>
+    where
+        E: Encoder,
+    {
+        let cx = encoder.cx();
+        let fields = ordered(fields).map_err(|error| cx.custom(error))?;
+        encoder.encode(fields)
+    }
+
+    #[cfg(feature = "musli02")]
+    pub(super) fn decode<'de, D>(decoder: D) -> Result<Fields, D::Error>
+    where
+        D: Decoder<'de>,
+    {
+        decoder.decode()
+    }
 }
 
 impl Rtti {

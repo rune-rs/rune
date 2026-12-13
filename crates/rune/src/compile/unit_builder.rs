@@ -54,10 +54,10 @@ pub(crate) struct UnitBuilder {
     /// Where functions are located in the collection of instructions.
     functions: hash::Map<UnitFn>,
     /// Function by address.
-    functions_rev: HashMap<usize, Hash>,
+    functions_rev: BTreeMap<usize, Hash>,
     /// Functions declared by a declaration source, which the host is expected
     /// to provide at run time and which the linker therefore does not require.
-    declared: HashMap<Hash, ItemBuf>,
+    declared: BTreeMap<Hash, ItemBuf>,
     /// A static string.
     static_strings: Vec<Arc<StaticString>>,
     /// Reverse lookup for static strings.
@@ -90,7 +90,7 @@ pub(crate) struct UnitBuilder {
     /// Constant values
     constants: hash::Map<ConstValueBuf>,
     /// Hash to identifiers.
-    hash_to_ident: HashMap<Hash, Box<str>>,
+    hash_to_ident: BTreeMap<Hash, Box<str>>,
     /// Initializers for static items, indexed by the slot they've been
     /// assigned.
     globals: Vec<Option<ConstValueBuf>>,

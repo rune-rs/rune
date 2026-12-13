@@ -224,6 +224,8 @@ is. `rune doc` over the standard library now gives no warnings, down from 1524.
   `DebugInfo::global`. When debug information is enabled the unit records the
   item path of each static slot, so diagnostics can name the static rather than
   report a slot number.
+- `rune::alloc::BTreeMap` implements `Serialize` and `Deserialize` with the
+  `serde` feature.
 
 ### Changed
 
@@ -273,6 +275,12 @@ is. `rune doc` over the standard library now gives no warnings, down from 1524.
   is printed or serialized. Builds without `std` are not affected. On
   `wasm32-unknown-unknown` the randomness comes from JavaScript, so a host which
   is not a JavaScript one has to build without `std`.
+- The `instructions`, `functions`, `functions_rev`, `hash_to_ident` and
+  `declared` fields of `DebugInfo` are `rune::alloc::BTreeMap` rather than
+  `HashMap`, and the fields of a type are encoded in order of their name. The
+  byte code written for the same source and options is therefore the same from
+  one run to the next, with `-O bytecode=true` as well as when a `Unit` is
+  serialized by a host. The format itself has not changed.
 - A struct literal missing several fields reports the first one in declaration
   order, and link errors, completions and the output of `rune ace` are
   consistently ordered.
