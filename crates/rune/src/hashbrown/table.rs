@@ -187,7 +187,11 @@ where
 
     #[inline]
     fn try_clone_from(&mut self, source: &Self) -> alloc::Result<()> {
-        self.table.try_clone_from(&source.table)
+        self.table.try_clone_from(&source.table)?;
+        // The buckets were placed by the source's keys. Taken only once they
+        // have been cloned, so a failure leaves this table as it was keyed.
+        self.state = source.state.clone();
+        Ok(())
     }
 }
 
@@ -361,5 +365,51 @@ impl<V> rune_alloc::hashbrown::EqFn<dyn ProtocolCaller, (Value, V), VmError> for
     #[inline]
     fn eq(&self, cx: &mut dyn ProtocolCaller, (other, _): &(Value, V)) -> Result<bool, VmError> {
         self.key.eq_with(other, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::alloc::prelude::*;
+    use crate::runtime::{EnvProtocolCaller, Value, VmError};
+
+    use super::Table;
+
+    /// The buckets of a table are placed by hashes made with its own random
+    /// keys, so cloning into another table has to bring those keys along. If it
+    /// does not, entries which are there cannot be found or removed, and
+    /// inserting one of them again adds a duplicate.
+    #[test]
+    fn a_table_cloned_into_another_finds_its_entries() -> Result<(), VmError> {
+        let mut caller = EnvProtocolCaller;
+        let mut source = Table::new();
+
+        for n in 0..32i64 {
+            source.insert_with(Value::from(n), n, &mut caller)?;
+        }
+
+        let mut target = Table::new();
+        target.insert_with(Value::from(100i64), 100, &mut caller)?;
+        target.try_clone_from(&source)?;
+
+        assert_eq!(target.len(), 32);
+        assert!(target.get(&Value::from(100i64), &mut caller)?.is_none());
+
+        for n in 0..32i64 {
+            let key = Value::from(n);
+            let found = target.get(&key, &mut caller)?.map(|(_, value)| *value);
+            assert_eq!(found, Some(n));
+            assert_eq!(target.insert_with(key, n + 1, &mut caller)?, Some(n));
+        }
+
+        assert_eq!(target.len(), 32);
+
+        for n in 0..32i64 {
+            let key = Value::from(n);
+            assert_eq!(target.remove_with(&key, &mut caller)?, Some(n + 1));
+        }
+
+        assert!(target.is_empty());
+        Ok(())
     }
 }
