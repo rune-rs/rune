@@ -216,12 +216,16 @@ is. `rune doc` over the standard library now gives no warnings, down from 1524.
 
 #### Hashing is seeded per virtual machine
 
-The keys behind `HashMap`, `HashSet` and `std::ops::hash` belong to the `Vm`
-running a script rather than to the process, and are shared with everything the
-machine gives rise to: closures, generators, streams, async functions and the
-functions a host takes out of it. Every map has keys of its own, and
+The keys behind `Object`, `HashMap`, `HashSet` and `std::ops::hash` belong to the
+`Vm` running a script rather than to the process, and are shared with everything
+the machine gives rise to: closures, generators, streams, async functions and the
+functions a host takes out of it. Every object and map has keys of its own, and
 `std::ops::hash` uses none of them, so the hashes a script can see say nothing
 about which keys collide in a map.
+
+An `Object` gets its keys when the first entry is inserted into it, and keeps them
+from then on. One which a host fills while no machine is running gets random keys
+of its own.
 
 By default the keys are random. `Vm::with_seed` makes them reproducible, and
 `Vm::without_randomness` uses a fixed seed. Someone who knows the seed can come
@@ -286,10 +290,9 @@ host which has some should pass it to `Vm::with_seed`.
 - The `std` feature of `rune-alloc` seeds its hashers with randomness from the
   operating system, through the `runtime-rng` feature of `ahash`. The seeds were
   constants before, so keys which collide in a script's `HashMap` or `HashSet`
-  could be prepared in advance. The iteration order of `Object` and of
-  `rune::alloc::HashMap` and `HashSet` was never specified, but now also differs
-  between runs of the same program, and with it the order of keys when an object
-  is printed or serialized. Builds without `std` are not affected. On
+  could be prepared in advance. The iteration order of `rune::alloc::HashMap` and
+  `HashSet` was never specified, but now also differs between runs of the same
+  program. Builds without `std` are not affected. On
   `wasm32-unknown-unknown` the randomness comes from JavaScript, so a host which
   is not a JavaScript one has to build without `std`.
 - The `instructions`, `functions`, `functions_rev`, `hash_to_ident` and
@@ -298,6 +301,10 @@ host which has some should pass it to `Vm::with_seed`.
   byte code written for the same source and options is therefore the same from
   one run to the next, with `-O bytecode=true` as well as when a `Unit` is
   serialized by a host. The format itself has not changed.
+- The iteration order of `Object` was never specified, but now also differs
+  between objects with the same keys and between runs of the same program, and
+  with it the order of keys when an object is printed or serialized.
+  `Vm::with_seed` makes it reproducible.
 - `std::ops::hash` returns different hashes in different virtual machines, also
   within one process. It never promised otherwise, but used to agree.
 - `rune::no_std::RawEnv` has grown by a pointer. Hooks which are written in terms

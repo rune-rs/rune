@@ -7,12 +7,12 @@ use core::iter;
 use rune_alloc::hashbrown::raw::RawIter;
 
 use crate as rune;
-use crate::alloc::hash_map;
+use crate::alloc::hash_map::{self, HashMap};
 use crate::alloc::prelude::*;
 use crate::alloc::{self, String};
 use crate::runtime::{
-    Dismantle, FieldMap, FromValue, Handover, ProtocolCaller, RawAnyGuard, Ref, ToValue, Value,
-    VmError, Worklist,
+    Dismantle, FromValue, Handover, LazyTableState, ProtocolCaller, RawAnyGuard, Ref, ToValue,
+    Value, VmError, Worklist,
 };
 use crate::Any;
 
@@ -84,7 +84,10 @@ pub type Values<'a> = hash_map::Values<'a, String, Value>;
 #[repr(transparent)]
 #[rune(item = ::std::object, dismantle)]
 pub struct Object {
-    inner: FieldMap<String, Value>,
+    /// The keys are kept once there are some, also when the object is cleared, so
+    /// that the order of an object depends only on when it was first inserted
+    /// into.
+    inner: HashMap<String, Value, LazyTableState>,
 }
 
 /// An object is made of the values put into it, and a script can nest one
@@ -113,7 +116,7 @@ impl Object {
     #[rune::function(keep, path = Self::new)]
     pub fn new() -> Self {
         Self {
-            inner: crate::runtime::new_field_map(),
+            inner: HashMap::with_hasher(LazyTableState::default()),
         }
     }
 
@@ -129,7 +132,7 @@ impl Object {
     #[rune::function(keep, path = Self::with_capacity)]
     pub fn with_capacity(capacity: usize) -> alloc::Result<Self> {
         Ok(Self {
-            inner: crate::runtime::new_field_hash_map_with_capacity(capacity)?,
+            inner: HashMap::try_with_capacity_and_hasher(capacity, LazyTableState::default())?,
         })
     }
 
@@ -231,7 +234,7 @@ impl Object {
         // in place. A native function has no worklist of its own to do that
         // over, so it gets one which is empty - which costs nothing until it is
         // handed a value made of other values.
-        if let Some(old) = self.inner.try_insert(k, v.to_value()?)? {
+        if let Some(old) = self.insert(k, v.to_value()?)? {
             Worklist::new().dismantle(old);
         }
 
@@ -256,6 +259,7 @@ impl Object {
     #[inline]
     #[rune::function(keep, path = Self::insert)]
     pub fn insert(&mut self, k: String, v: Value) -> alloc::Result<Option<Value>> {
+        self.inner.hasher().init()?;
         self.inner.try_insert(k, v)
     }
 

@@ -3,6 +3,7 @@
 use core::cell::OnceCell;
 use core::fmt;
 use core::hash::{BuildHasher, Hasher as _};
+use core::num::NonZeroU64;
 use core::sync::atomic::Ordering;
 
 #[cfg(target_has_atomic = "64")]
@@ -13,7 +14,7 @@ use core::sync::atomic::AtomicU64 as Counter;
 use core::sync::atomic::AtomicUsize as Counter;
 
 use crate::alloc;
-use crate::alloc::hash_map::RandomState;
+use crate::alloc::hash_map::{Hasher, RandomState};
 use crate::runtime::{env, VmError, VmErrorKind};
 use crate::sync::Arc;
 
@@ -121,7 +122,7 @@ impl RandomSource {
             Seed::Fixed(seed) => expand(seed),
         };
 
-        let hash = derive(&root, Domain::Hash, 0);
+        let hash = derive_state(&root, Domain::Hash, 0);
 
         Self {
             root,
@@ -139,9 +140,15 @@ impl RandomSource {
     /// Get keys for a new table, which are different every time.
     #[inline]
     pub(crate) fn table_state(&self) -> RandomState {
+        derive_state(&self.root, Domain::Table, self.next_table())
+    }
+
+    /// Get the number of a new table, which is different every time.
+    #[inline]
+    fn next_table(&self) -> u64 {
         #[allow(clippy::unnecessary_cast)]
         let n = self.tables.fetch_add(1, Ordering::Relaxed) as u64;
-        derive(&self.root, Domain::Table, n)
+        n
     }
 }
 
@@ -156,6 +163,60 @@ pub(crate) fn table_state() -> alloc::Result<RandomState> {
     })
 }
 
+/// Keys for a table which can be constructed without any, and gets them before
+/// its first entry.
+///
+/// Getting keys can fail and uses up a number of the machine, neither of which
+/// should happen to a table which never holds anything.
+///
+/// Scripts make a lot of small objects, and a [`RandomState`] in each makes them
+/// measurably slower to construct. So this only stores two keys, one of which is
+/// never zero so that there being none takes no room.
+#[derive(Default, Clone)]
+pub(crate) struct LazyTableState {
+    keys: OnceCell<(NonZeroU64, u64)>,
+}
+
+impl LazyTableState {
+    /// Make sure that there are keys, which has to be done before anything is
+    /// inserted into the table.
+    #[inline]
+    pub(crate) fn init(&self) -> alloc::Result<()> {
+        if self.keys.get().is_none() {
+            let [a, b] = env::random(|random| match random {
+                Some(random) => {
+                    let source = random.source()?;
+                    let n = source.next_table();
+                    Ok::<_, alloc::Error>(derive(&source.root, Domain::Table, n))
+                }
+                None => Ok(derive(&RandomState::new(), Domain::Table, 0)),
+            })?;
+
+            let a = NonZeroU64::new(a).unwrap_or(NonZeroU64::MIN);
+            self.keys.get_or_init(move || (a, b));
+        }
+
+        Ok(())
+    }
+}
+
+impl BuildHasher for LazyTableState {
+    type Hasher = Hasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        // Without keys the table is empty, so any hash fails to find what is
+        // looked for.
+        let (a, b) = match self.keys.get() {
+            Some(&(a, b)) => (a.get(), b),
+            None => (0, 0),
+        };
+
+        // This is documented to cope with being given the same key twice.
+        RandomState::with_seeds(a, b, a, b).build_hasher()
+    }
+}
+
 /// Get the keys of `std::ops::hash` for the machine which is running.
 pub(crate) fn hash_state() -> Result<RandomState, VmError> {
     env::random(|random| match random {
@@ -166,18 +227,22 @@ pub(crate) fn hash_state() -> Result<RandomState, VmError> {
 
 /// Derive keys by hashing with the root, so that knowing some of them does not
 /// tell what the root or any others are.
-fn derive(root: &RandomState, domain: Domain, n: u64) -> RandomState {
+#[inline]
+fn derive<const N: usize>(root: &RandomState, domain: Domain, n: u64) -> [u64; N] {
     let mut hasher = root.build_hasher();
     hasher.write_u64(domain as u64);
     hasher.write_u64(n);
 
-    let key = |lane| {
+    core::array::from_fn(|lane| {
         let mut hasher = hasher.clone();
-        hasher.write_u64(lane);
+        hasher.write_u64(lane as u64);
         hasher.finish()
-    };
+    })
+}
 
-    RandomState::with_seeds(key(0), key(1), key(2), key(3))
+fn derive_state(root: &RandomState, domain: Domain, n: u64) -> RandomState {
+    let [a, b, c, d] = derive(root, domain, n);
+    RandomState::with_seeds(a, b, c, d)
 }
 
 /// Expand a seed into root keys using SplitMix64.
@@ -204,7 +269,7 @@ mod tests {
     use crate::alloc;
     use crate::alloc::hash_map::RandomState;
 
-    use super::{RandomSource, VmRandom};
+    use super::{LazyTableState, RandomSource, VmRandom};
 
     /// Hash something with the given keys, which tells two sets of keys apart.
     fn probe(state: &RandomState) -> u64 {
@@ -272,6 +337,32 @@ mod tests {
         assert_eq!(a[0], b[0]);
         assert!(!a[1..].iter().any(|a| b[1..].contains(a)));
         Ok(())
+    }
+
+    /// Tables which are filled outside of a machine have nothing to draw on, but
+    /// still should not be keyed alike. A copy holds entries placed by the keys
+    /// of the original, so it has to have the same ones.
+    #[test]
+    fn a_lazy_table_has_keys_of_its_own() -> alloc::Result<()> {
+        let probe = |state: &LazyTableState| state.hash_one(42);
+
+        let a = LazyTableState::default();
+        let b = LazyTableState::default();
+        a.init()?;
+        b.init()?;
+        assert_ne!(probe(&a), probe(&b));
+
+        let before = probe(&a);
+        a.init()?;
+        assert_eq!(before, probe(&a));
+        assert_eq!(before, probe(&a.clone()));
+        Ok(())
+    }
+
+    /// Every object pays for this, whether or not there is anything in it.
+    #[test]
+    fn a_lazy_table_state_is_two_keys() {
+        assert_eq!(size_of::<LazyTableState>(), size_of::<[u64; 2]>());
     }
 
     /// A seed printed by accident is a seed given away.

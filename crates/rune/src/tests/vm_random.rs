@@ -371,6 +371,306 @@ fn a_map_moved_to_another_machine_finds_its_entries() -> Result<()> {
     Ok(())
 }
 
+/// Objects made in different ways, all with the same keys.
+const OBJECTS: &str = r#"
+    fn object() {
+        let object = #{};
+
+        for n in 0..64 {
+            object.insert(`${n}`, n);
+        }
+
+        object
+    }
+
+    fn order(object) {
+        object.keys().collect::<Vec>()
+    }
+
+    pub fn one() {
+        order(object())
+    }
+
+    pub fn several() {
+        let assigned = #{};
+
+        for n in 0..64 {
+            assigned[`${n}`] = n;
+        }
+
+        [
+            order(object()),
+            order(object()),
+            order(assigned),
+            order((0..64).iter().map(|n| (`${n}`, n)).collect::<Object>()),
+        ]
+    }
+
+    pub fn after_empty() {
+        for _ in 0..8 {
+            let empty = #{};
+            empty.get("a");
+            empty.remove("a");
+            empty.clone();
+            empty.clear();
+            Object::with_capacity(8);
+        }
+
+        one()
+    }
+
+    pub fn two() {
+        let a = object();
+        let b = object();
+        (order(a), order(b))
+    }
+
+    pub fn two_dropped() {
+        let a = order(object());
+        let b = order(object());
+        (a, b)
+    }
+
+    pub fn literals() {
+        let orders = [];
+
+        for _ in 0..16 {
+            orders.push(order(#{a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8}));
+        }
+
+        orders
+    }
+
+    pub fn cleared() {
+        let object = Object::with_capacity(64);
+        let orders = [];
+
+        for _ in 0..2 {
+            for n in 0..64 {
+                object.insert(`${n}`, n);
+            }
+
+            orders.push(order(object));
+            object.clear();
+        }
+
+        orders
+    }
+
+    pub fn check(object) {
+        for n in 0..64 {
+            if object.get(`${n}`) != Some(n) {
+                return false;
+            }
+        }
+
+        for n in 64..1024 {
+            object.insert(`${n}`, n);
+        }
+
+        let copy = object.clone();
+
+        for n in 0..1024 {
+            if copy.remove(`${n}`) != Some(n) {
+                return false;
+            }
+        }
+
+        object.len() == 1024 && copy.is_empty()
+    }
+"#;
+
+fn call<T>(vm: &mut Vm, name: &str) -> Result<T>
+where
+    T: FromValue,
+{
+    Ok(from_value(vm.call([name], ())?)?)
+}
+
+/// The order of the keys in an object, as the host sees it.
+fn order(object: &Object) -> Vec<String> {
+    object.keys().map(|key| key.as_str().into()).collect()
+}
+
+/// Construct an object in the host with the same keys as the ones which are made
+/// by [`OBJECTS`].
+fn host_object() -> Result<Object> {
+    let mut object = Object::new();
+
+    for n in 0..64i64 {
+        object.insert_value(alloc::String::try_from(n.to_string())?, n)?;
+    }
+
+    Ok(object)
+}
+
+fn assert_all_differ<T>(values: &[T])
+where
+    T: PartialEq + core::fmt::Debug,
+{
+    for (n, a) in values.iter().enumerate() {
+        assert!(!values.iter().skip(n + 1).any(|b| a == b), "{values:?}");
+    }
+}
+
+/// Printing or serializing an object shows its order, so a seed has to decide
+/// that too for what a script does to be reproducible.
+#[test]
+fn a_seed_decides_the_order_of_objects() -> Result<()> {
+    let vm = machine(OBJECTS)?;
+
+    for name in ["several", "literals"] {
+        let a: Vec<Vec<String>> = call(&mut another(&vm).with_seed(42), name)?;
+        let b: Vec<Vec<String>> = call(&mut another(&vm).with_seed(42), name)?;
+        assert_eq!(a, b);
+    }
+
+    assert_all_differ(&[
+        call::<Vec<String>>(&mut another(&vm).with_seed(1), "one")?,
+        call(&mut another(&vm).with_seed(2), "one")?,
+        call(&mut another(&vm).without_randomness(), "one")?,
+        call(&mut another(&vm), "one")?,
+        call(&mut another(&vm), "one")?,
+    ]);
+
+    Ok(())
+}
+
+/// Like for maps, filling an object by iterating over another takes quadratic
+/// time if the two place their keys the same way.
+#[test]
+fn two_objects_in_one_machine_are_ordered_differently() -> Result<()> {
+    let vm = machine(OBJECTS)?;
+
+    for vm in [another(&vm), another(&vm).with_seed(42)] {
+        let mut vm = vm;
+        assert_all_differ(&call::<Vec<Vec<String>>>(&mut vm, "several")?);
+
+        // There are few enough orders of a small object that two of them can be
+        // the same.
+        let literals: Vec<Vec<String>> = call(&mut vm, "literals")?;
+        assert!(literals.iter().any(|order| *order != literals[0]));
+    }
+
+    Ok(())
+}
+
+/// When a value is dropped is easily changed by something unrelated, and so is
+/// whether an object which is never filled is constructed. If either used up
+/// keys, it would change the order of every object after it.
+#[test]
+fn dropping_and_constructing_empty_objects_uses_no_keys() -> Result<()> {
+    let vm = machine(OBJECTS)?;
+
+    let seeded = |name| call::<Vec<String>>(&mut another(&vm).with_seed(42), name);
+    assert_eq!(seeded("one")?, seeded("after_empty")?);
+
+    let seeded = |name| call::<(Vec<String>, Vec<String>)>(&mut another(&vm).with_seed(42), name);
+    assert_eq!(seeded("two")?, seeded("two_dropped")?);
+    Ok(())
+}
+
+/// An object which is used over and over does not use up keys every time.
+#[test]
+fn clearing_an_object_keeps_its_keys() -> Result<()> {
+    let orders: Vec<Vec<String>> = call(&mut machine(OBJECTS)?, "cleared")?;
+    assert_eq!(orders[0], orders[1]);
+    Ok(())
+}
+
+/// A host makes objects with no machine running, where there is no state to draw
+/// on. They are the ones most likely to hold untrusted keys, so they can not
+/// share theirs either, and have to work in any machine they are passed to.
+#[cfg(feature = "serde")]
+#[test]
+fn objects_made_by_the_host_have_keys_of_their_own() -> Result<()> {
+    let vm = machine(OBJECTS)?;
+
+    let json = serde_json::to_string(&Value::try_from(host_object()?)?)?;
+    let deserialized = || Ok(from_value::<Object>(serde_json::from_str::<Value>(&json)?)?);
+
+    let constant = rune::to_const_value(Value::try_from(host_object()?)?)?;
+    let from_constant = || Ok(from_value::<Object>(constant.to_value()?)?);
+
+    let made: [&dyn Fn() -> Result<Object>; 3] = [&host_object, &deserialized, &from_constant];
+    let mut orders = Vec::new();
+
+    for make in made {
+        for _ in 0..2 {
+            let object = make()?;
+            orders.push(order(&object));
+
+            let copy = object.try_clone()?;
+            assert_eq!(order(&copy), order(&object));
+
+            for object in [object, copy] {
+                assert_eq!(object.get_value::<_, i64>("63")?, Some(63));
+                let found = another(&vm).with_seed(1).call(["check"], (object,))?;
+                assert!(from_value::<bool>(found)?);
+            }
+        }
+    }
+
+    assert_all_differ(&orders);
+    Ok(())
+}
+
+/// An object which the host fills on behalf of a machine belongs to it, like one
+/// which a native function makes.
+#[test]
+fn an_object_filled_within_a_machine_uses_its_seed() -> Result<()> {
+    let vm = machine(OBJECTS)?;
+
+    let a = another(&vm).with_seed(42).with(host_object)?;
+    let b = another(&vm).with_seed(42).with(host_object)?;
+
+    assert_eq!(order(&a), order(&b));
+    Ok(())
+}
+
+/// The entries of an object are placed by the keys it has, so it has to keep
+/// those wherever it goes.
+#[test]
+fn an_object_moved_to_another_machine_finds_its_entries() -> Result<()> {
+    let vm = machine(
+        r#"
+        static OBJECT;
+
+        pub fn set() {
+            let object = #{};
+
+            for n in 0..64 {
+                object.insert(`${n}`, n);
+            }
+
+            OBJECT = object;
+            object
+        }
+
+        pub fn get() {
+            OBJECT
+        }
+        "#,
+    )?;
+
+    let globals = crate::runtime::Globals::new(vm.unit().clone())?;
+    let checker = machine(OBJECTS)?;
+
+    let mut a = another(&vm).with_globals(globals.clone()).with_seed(1);
+    let returned = a.call(["set"], ())?;
+    let mut b = another(&vm).with_globals(globals).with_seed(2);
+    let stored = b.call(["get"], ())?;
+
+    let copy = Value::try_from(returned.borrow_ref::<Object>()?.try_clone()?)?;
+
+    for object in [copy, stored] {
+        let found = another(&checker).with_seed(3).call(["check"], (object,))?;
+        assert!(from_value::<bool>(found)?);
+    }
+
+    Ok(())
+}
+
 /// Setting up the state is the first thing a machine allocates, and running out
 /// of memory there has to be an error like it is anywhere else.
 #[test]
