@@ -577,7 +577,7 @@ struct StepSelectValue<'hir, 'a> {
     buf: StreamBuf<'a>,
     arm: StreamBuf<'a>,
     state: SelectState<'hir>,
-    pat: hir::PatBinding<'hir>,
+    pat: Node<'a>,
 }
 
 /// Finish the body of a `select` arm.
@@ -2023,6 +2023,7 @@ fn expr_resume<'hir, 'a>(
 
             {
                 let p = arm.stream();
+                cx.scopes.pop().with_span(&*p)?;
                 alloc_with!(cx, p);
 
                 if let Some((existing, _)) = state.default {
@@ -2051,6 +2052,9 @@ fn expr_resume<'hir, 'a>(
 
             let expr = expect_expr(&mut arm, value)?;
             state.exprs.try_push(expr).with_span(arm.stream().span())?;
+
+            // Parsed after the future, which does not see the names it binds.
+            let pat = pat.parse(|p| self::pat_binding(cx, p))?;
 
             let (node, was_block) = {
                 let p = arm.stream();
@@ -3225,7 +3229,7 @@ fn select_next<'hir, 'a>(
             Pat => {
                 let (pat, node) = {
                     let p = arm.stream();
-                    let pat = p.expect(Pat)?.parse(|p| pat_binding(cx, p))?;
+                    let pat = p.expect(Pat)?;
                     p.expect(K![=])?;
                     (pat, p.expect(Expr)?)
                 };
@@ -4606,6 +4610,8 @@ fn expr_select<'hir>(
                         Ok((expr, is_block))
                     })?;
 
+                    cx.scopes.pop().with_span(&*p)?;
+
                     if let Some((existing, _)) = default {
                         cx.error(Error::new(
                             &default_token,
@@ -4618,10 +4624,14 @@ fn expr_select<'hir>(
                     Ok(is_block)
                 }
                 Pat => {
-                    let pat = p.expect(Pat)?.parse(|p| self::pat_binding(cx, p))?;
+                    let pat = p.expect(Pat)?;
                     p.expect(K![=])?;
                     let expr = p.expect(Expr)?.parse(|p| self::expr(cx, p))?;
                     exprs.try_push(expr)?;
+
+                    // Parsed after the future, which does not see the names it
+                    // binds.
+                    let pat = pat.parse(|p| self::pat_binding(cx, p))?;
                     p.expect(K![=>])?;
 
                     let (body, is_block) = p.expect(Expr)?.parse(|p| {
