@@ -9,25 +9,27 @@ use serde::{Deserialize, Serialize};
 
 use crate as rune;
 use crate::alloc::prelude::*;
-use crate::alloc::{Box, HashMap, Vec};
+use crate::alloc::{BTreeMap, Box, Vec};
 use crate::ast::Span;
 use crate::runtime::DebugLabel;
 use crate::{Hash, ItemBuf, SourceId};
 
 /// Debug information about a unit.
+///
+/// The maps are ordered so that a unit is always encoded the same way.
 #[derive(Debug, TryClone, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
 #[non_exhaustive]
 pub struct DebugInfo {
     /// Debug information on each instruction.
-    pub instructions: HashMap<usize, DebugInst>,
+    pub instructions: BTreeMap<usize, DebugInst>,
     /// Function signatures.
-    pub functions: HashMap<Hash, DebugSignature>,
+    pub functions: BTreeMap<Hash, DebugSignature>,
     /// Reverse lookup of a function.
-    pub functions_rev: HashMap<usize, Hash>,
+    pub functions_rev: BTreeMap<usize, Hash>,
     /// Hash to identifier.
-    pub hash_to_ident: HashMap<Hash, Box<str>>,
+    pub hash_to_ident: BTreeMap<Hash, Box<str>>,
     /// Static slots, indexed by slot.
     ///
     /// This is empty if debug information has been disabled, in which case
@@ -35,7 +37,7 @@ pub struct DebugInfo {
     pub globals: Vec<DebugGlobal>,
     /// Functions which a declaration source (`.d.rn`) declared and a script
     /// calls, so that calling one the host does not provide can name it.
-    pub declared: HashMap<Hash, ItemBuf>,
+    pub declared: BTreeMap<Hash, ItemBuf>,
 }
 
 impl DebugInfo {

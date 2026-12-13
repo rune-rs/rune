@@ -568,6 +568,8 @@ mod type_name_native;
 #[cfg(not(miri))]
 mod unit_constants;
 #[cfg(not(miri))]
+mod unit_encoding;
+#[cfg(not(miri))]
 mod unreachable;
 #[cfg(not(miri))]
 mod vec_sort;
