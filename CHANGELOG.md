@@ -291,6 +291,12 @@ is. `rune doc` over the standard library now gives no warnings, down from 1524.
   with it `DebugInfo` and anything else holding one. `Component` is now
   represented like `ComponentRef`, such as `{"Str":"main"}`, instead of being
   tagged with a `type` field, which could be neither written nor read.
+- A branch of a `select` may bind a name which its own future uses, as in
+  `select { value = f(value) => value }`. The future sees the variable outside
+  of the `select`. This failed to compile with a missing variable before.
+- A `select` with a `default` branch no longer leaves a scope open. A block
+  around one did not end the variables it declared, and an async block or a
+  closure around one lost what it captured, both of which failed to compile.
 
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be
