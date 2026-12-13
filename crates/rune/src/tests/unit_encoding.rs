@@ -164,6 +164,31 @@ fn debug_information_survives_being_encoded() -> Result<()> {
     Ok(())
 }
 
+/// Without this a `.rnc` file can't be read back if the script formats anything
+/// with a specification which leaves out the width or the precision.
+#[test]
+#[cfg(feature = "byte-code")]
+fn a_format_specification_survives_being_encoded() -> Result<()> {
+    let context = Context::with_default_modules()?;
+
+    let mut sources = sources! {
+        entry => {
+            pub fn main() {
+                format!("{:?}|{:>5}|{:.2}|{:+08.3}", "a", 1, 1.5, 2.5)
+            }
+        }
+    };
+
+    let unit = prepare(&mut sources).with_context(&context).build()?;
+    let bytes = musli::storage::to_vec(&unit)?;
+    let unit = Arc::try_new(musli::storage::from_slice::<Unit>(&bytes)?)?;
+
+    let mut vm = Vm::new(Arc::try_new(context.runtime()?)?, unit);
+    let output: String = from_value(vm.call(["main"], ())?)?;
+    assert_eq!(output, "\"a\"|    1|1.50|+002.500");
+    Ok(())
+}
+
 /// An ordered map is written as the same thing as a hash map, so using one
 /// rather than the other does not change the format of a unit.
 #[test]
