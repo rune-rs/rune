@@ -1,2 +1,4 @@
+kick = "1.0"
+
 [[version_group]]
 crates = ["rune", "rune-core", "rune-macros"]
