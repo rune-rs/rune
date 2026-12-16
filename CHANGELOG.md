@@ -256,6 +256,35 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Changed
 
+- `rune` no longer depends on `anyhow`, and its `anyhow` feature, which was
+  enabled by default, is removed. Its errors are built with [`because`] instead.
+  This is a breaking change. To adapt:
+  - Remove `"anyhow"` from the features you enable on `rune`. If your own code
+    uses `anyhow`, depend on it directly. `?` still converts Rune's errors into
+    `anyhow::Error`.
+  - `rune::support::Error` is now the same type in every build, where it used to
+    be `anyhow::Error` with the `std` and `anyhow` features. `{}` prints only what
+    was being done, such as `Running` for a `VmError`: print `{:#}` for the whole
+    chain of causes, or walk `source()`. Methods of `anyhow::Error` such as
+    `downcast_ref` and `chain` are gone.
+  - `rune::support::Context` is removed. Import `because::Context` directly;
+    `.context("Loading source")` becomes
+    `.context(Message::LoadingSource)`, using the new
+    `rune::support::Message`.
+  - `?` converts only Rune's own errors, `FromUtf8Error`, `std::io::Error`,
+    `&'static str` and `String` into `rune::support::Error`, no longer any error
+    type, and `From<anyhow::Error>` is removed. Wrap other external errors in
+    your own `because` error with a contextual `Message` and a typed `Source`.
+    Use `Error::msg` for custom messages.
+  - The `::std::error::Error` type which scripts see is `rune::support::Error`,
+    so a native function can no longer return an `anyhow::Error` to a script.
+    Return a `rune::support::Error`, or an error type of your own which derives
+    `Any`.
+  - `languageserver::Builder::build` and `LanguageServer::run` return the new
+    `rune::languageserver::Error`, and the `find_*` methods of
+    `workspace::Manifest` and `workspace::Package` return the new
+    `rune::workspace::FindError`. Both are `Send + Sync` errors which convert
+    into `rune::support::Error` with `?`.
 - `rune doc` lists the methods of a script's types and the variants of its
   enums on their pages. They were missing whenever the documentation had a
   base, which is always the case from the command line.
@@ -378,5 +407,6 @@ TODO: The entries above cover statics only. The rest of 0.15.0 is still to be
 written up; there are roughly 89 commits since 0.14.0.
 -->
 
+[`because`]: https://docs.rs/because
 [Statics]: https://rune-rs.github.io/book/statics.html
 [Structs]: https://rune-rs.github.io/book/structs.html

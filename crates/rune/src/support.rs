@@ -306,7 +306,7 @@ mod tests {
     use super::{Error, Message};
 
     /// Without this, a script's result could not be carried out of a thread
-    /// or a spawned task as it could when the error was anyhow's.
+    /// or a spawned task.
     #[test]
     fn errors_can_be_sent_between_threads() {
         fn assert_send_sync<T: Send + Sync + 'static>() {}

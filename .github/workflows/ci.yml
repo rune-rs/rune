@@ -103,7 +103,6 @@ jobs:
       matrix:
         feature:
         - alloc
-        - alloc,anyhow
         - cli
         - cli,doc
         - cli,fmt
