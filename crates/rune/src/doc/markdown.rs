@@ -2,9 +2,8 @@ use core::fmt;
 
 use crate::alloc::fmt::TryWrite;
 use crate::alloc::{self, try_vec, HashMap, String, Vec};
-use crate::doc::TestParams;
+use crate::doc::{Result, TestParams};
 
-use anyhow::Result;
 use pulldown_cmark::{Alignment, CodeBlockKind, CowStr, Event, LinkType, Tag, TagEnd};
 use pulldown_cmark_escape::{escape_href, escape_html, StrWrite};
 use syntect::html::{ClassStyle, ClassedHTMLGenerator};
@@ -290,7 +289,7 @@ where
             }
             Tag::FootnoteDefinition(name) => {
                 self.write("<div class=\"footnote-definition\" id=\"")?;
-                escape_html(&mut self.out, &name).map_err(|_| fmt::Error)?;
+                escape_html(&mut self.out, &name)?;
                 self.write("\"><sup class=\"footnote-definition-label\">")?;
                 let len = self.numbers.len() + 1;
                 let number = *self.numbers.entry(name).or_try_insert(len)?;
@@ -482,7 +481,7 @@ where
                 }
                 Html(text) | Code(text) | Text(text) | InlineMath(text) | DisplayMath(text)
                 | InlineHtml(text) => {
-                    escape_html(&mut self.out, &text).map_err(|_| fmt::Error)?;
+                    escape_html(&mut self.out, &text)?;
                 }
                 SoftBreak | HardBreak | Rule => {
                     self.write(" ")?;

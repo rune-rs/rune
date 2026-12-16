@@ -5,7 +5,7 @@ use core::fmt;
 use core::mem::{replace, take};
 use core::str;
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use because::Context;
 use relative_path::{RelativePath, RelativePathBuf};
 use serde::{Serialize, Serializer};
 use syntect::highlighting::ThemeSet;
@@ -21,7 +21,7 @@ use crate::compile::{meta, Prelude};
 use crate::doc::artifacts::{Test, TestKind};
 use crate::doc::context::{Function, Kind, Meta, Signature};
 use crate::doc::templating;
-use crate::doc::{Artifacts, Context, Visitor};
+use crate::doc::{Artifacts, Context as DocContext, Message, Result, Visitor};
 use crate::item::ComponentRef;
 use crate::runtime::OwnedTuple;
 use crate::std::borrow::ToOwned;
@@ -72,7 +72,7 @@ pub(crate) fn build(
     context: Option<&crate::Context>,
     visitors: &[Visitor],
 ) -> Result<()> {
-    let context = Context::new(context, visitors);
+    let context = DocContext::new(context, visitors);
 
     let paths = templating::Paths::default();
 
@@ -94,7 +94,7 @@ pub(crate) fn build(
             _ => continue,
         };
 
-        let file = embed::Assets::get(file.as_ref()).context("missing asset")?;
+        let file = embed::Assets::get(file.as_ref()).context(Message::MissingAsset)?;
 
         let builder_path = artifacts.asset(true, path, move || {
             let data = Cow::try_from(file.data)?;
@@ -107,7 +107,7 @@ pub(crate) fn build(
 
     let syntax_css = artifacts.asset(true, "syntax.css", || {
         let theme_set = ThemeSet::load_defaults();
-        let theme = theme_set.themes.get(THEME).context("missing theme")?;
+        let theme = theme_set.themes.get(THEME).context(Message::MissingTheme)?;
         let content = String::try_from(html::css_for_theme_with_class_style(
             theme,
             html::ClassStyle::Spaced,
@@ -138,7 +138,7 @@ pub(crate) fn build(
             .meta(&item)?
             .into_iter()
             .find(|m| matches!(&m.kind, Kind::Module))
-            .with_context(|| anyhow!("Missing meta for {item}"))?;
+            .with_context(|| Message::MissingMeta(item))?;
 
         if !initial_seen.try_insert(meta.hash)? {
             continue;
@@ -348,7 +348,7 @@ pub(crate) struct Ctxt<'a, 'm> {
     /// A collection of all items visited.
     index: Vec<IndexEntry<'m>>,
     name: &'a str,
-    context: &'a Context<'m>,
+    context: &'a DocContext<'m>,
     search_index: Option<&'a RelativePath>,
     root_index: &'a RelativePath,
     fonts: &'a [RelativePathBuf],
@@ -380,7 +380,9 @@ impl<'m> Ctxt<'_, 'm> {
             Kind::Function(..) => ItemKind::Function,
             Kind::Module => ItemKind::Module,
             Kind::Trait => ItemKind::Trait,
-            kind => bail!("Cannot set path for {kind:?}"),
+            kind => {
+                return Err(Message::CannotSetPath(try_format!("{kind:?}")).into());
+            }
         };
 
         self.state.kind = TestKind::default();
@@ -927,23 +929,26 @@ fn is_continuation(line: &str) -> bool {
 }
 
 /// Get an asset as a string.
-fn asset_str(path: &str) -> Result<Cow<'static, str>> {
-    let asset = embed::Assets::get(path).with_context(|| anyhow!("{path}: missing asset"))?;
+fn asset_str(path: &'static str) -> Result<Cow<'static, str>> {
+    let asset = embed::Assets::get(path).context(Message::MissingAssetAt(path))?;
 
     let data = match asset.data {
         rust_alloc::borrow::Cow::Borrowed(data) => {
-            Cow::Borrowed(str::from_utf8(data).with_context(|| anyhow!("{path}: not utf-8"))?)
+            Cow::Borrowed(str::from_utf8(data).context(Message::NotUtf8(path))?)
         }
-        rust_alloc::borrow::Cow::Owned(data) => Cow::Owned(
-            String::from_utf8(data.try_into()?).with_context(|| anyhow!("{path}: not utf-8"))?,
-        ),
+        rust_alloc::borrow::Cow::Owned(data) => {
+            Cow::Owned(String::from_utf8(data.try_into()?).context(Message::NotUtf8(path))?)
+        }
     };
 
     Ok(data)
 }
 
 /// Compile a template.
-fn compile(templating: &templating::Templating, path: &str) -> Result<templating::Template> {
+fn compile(
+    templating: &templating::Templating,
+    path: &'static str,
+) -> Result<templating::Template> {
     let template = asset_str(path)?;
     templating.compile(template.as_ref())
 }
@@ -1178,7 +1183,7 @@ fn module<'m>(
                     queue.try_push_front((Build::Module, m))?;
 
                     let path = cx.item_path(m.item, ItemKind::Module)?;
-                    let name = m.item.last().context("missing name of module")?;
+                    let name = m.item.last().context(Message::MissingNameOfModule)?;
 
                     // Prevent multiple entries of a module, with no documentation
                     modules.retain(|module: &Module<'_>| {
@@ -1244,7 +1249,7 @@ fn build_macro<'m>(cx: &mut Ctxt<'_, 'm>, meta: Meta<'m>) -> Result<Builder<'m>>
     }
 
     let doc = cx.render_docs(meta, meta.docs, true)?;
-    let name = meta.item.last().context("Missing macro name")?;
+    let name = meta.item.last().context(Message::MissingMacroName)?;
 
     Ok(Builder::new(cx, move |cx| {
         cx.macro_template.render(&Params {
@@ -1285,14 +1290,14 @@ fn build_function<'m>(cx: &mut Ctxt<'_, 'm>, meta: Meta<'m>) -> Result<Builder<'
                 ..
             },
         ) => f,
-        _ => bail!("found meta, but not a function"),
+        _ => return Err(Message::NotAFunction.into()),
     };
 
     let doc = cx.render_docs(meta, meta.docs, true)?;
 
     let return_type = cx.return_type(f.return_type)?;
 
-    let name = meta.item.last().context("Missing item name")?;
+    let name = meta.item.last().context(Message::MissingItemName)?;
 
     Ok(Builder::new(cx, move |cx| {
         cx.function_template.render(&Params {

@@ -3,6 +3,7 @@ use rust_alloc::sync::Arc;
 use crate::alloc::borrow::Cow;
 use crate::alloc::prelude::*;
 use crate::alloc::{self, HashMap, String};
+use crate::doc::Result;
 use crate::std::sync::Mutex;
 
 use handlebars::{
@@ -10,8 +11,6 @@ use handlebars::{
     StringOutput,
 };
 use serde::Serialize;
-
-use anyhow::Result;
 
 /// A compiled template.
 pub(crate) struct Template {

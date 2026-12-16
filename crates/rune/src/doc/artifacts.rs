@@ -1,5 +1,3 @@
-use rust_alloc::string::ToString;
-
 use std::fs;
 use std::io;
 
@@ -8,12 +6,13 @@ use std::path::Path;
 
 use crate::alloc::borrow::Cow;
 use crate::alloc::{String, Vec};
+use crate::doc::{Message, Result};
 use crate::runtime::Protocol;
 use crate::ItemBuf;
 
-use anyhow::{Context as _, Error, Result};
 use base64::display::Base64Display;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use because::Context;
 use relative_path::{RelativePath, RelativePathBuf};
 use sha2::{Digest, Sha256};
 
@@ -119,7 +118,7 @@ impl Artifacts {
             return Ok(path.as_ref().to_owned());
         }
 
-        let content = content().context("Building asset content")?;
+        let content = content().context(Message::BuildingAsset)?;
 
         let path = if hash {
             let mut hasher = Sha256::new();
@@ -128,8 +127,8 @@ impl Artifacts {
             let hash = Base64Display::new(&result[..], &URL_SAFE_NO_PAD);
 
             let path = path.as_ref();
-            let stem = path.file_stem().context("Missing file stem")?;
-            let ext = path.extension().context("Missing file extension")?;
+            let stem = path.file_stem().context(Message::MissingFileStem)?;
+            let ext = path.extension().context(Message::MissingFileExtension)?;
             path.with_file_name(format!("{stem}-{hash}.{ext}"))
         } else {
             path.as_ref().to_owned()
@@ -156,7 +155,7 @@ impl Asset {
         let p = self.path.to_path(root);
         tracing::info!("Writing: {}", p.display());
         ensure_parent_dir(&p)?;
-        fs::write(&p, &self.content).with_context(|| p.display().to_string())?;
+        fs::write(&p, &self.content).with_context(|| Message::WritingAsset(p.clone()))?;
         Ok(())
     }
 }
@@ -173,9 +172,33 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
         match fs::create_dir_all(p) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(Error::from(e)).context(p.display().to_string()),
+            Err(e) => return Err(e).with_context(|| Message::CreatingDirectory(p.to_path_buf())),
         }
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use rust_alloc::string::ToString;
+
+    use super::{Artifacts, Message};
+
+    /// Without this, an asset which fails to build would be reported without
+    /// what was wrong with it.
+    #[test]
+    fn a_failing_asset_is_reported_with_its_cause() {
+        let mut artifacts = Artifacts::new();
+
+        let error = artifacts
+            .asset(false, "asset.js", || Err(Message::MissingAsset.into()))
+            .unwrap_err();
+
+        assert_eq!(error.to_string(), "Building asset content");
+        assert_eq!(
+            rust_alloc::format!("{error:#}"),
+            "Building asset content: missing asset"
+        );
+    }
 }
