@@ -12,16 +12,43 @@ use crate::{docstring, ContextError, Hash, Module};
 ///
 /// Values of this type indicates the type of any dynamic value and can be
 /// constructed through the [`Type::of_val`] function.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::any;
+///
+/// assert_eq!(any::type_name_of_val(42), "::std::i64");
+/// assert_eq!(any::Type::of_val(1), any::Type::of_val(2));
+/// ```
 #[rune::module(::std::any)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
 
     m.ty::<Type>()?.docs(docstring! {
         /// Represents a type in the Rune type system.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// use std::any::Type;
+        ///
+        /// assert_eq!(Type::of_val("Hello"), Type::of_val("World"));
+        /// assert!(Type::of_val(42) != Type::of_val(42.0));
+        /// ```
     })?;
 
     m.ty::<Hash>()?.docs(docstring! {
         /// Represents an opaque hash in the Rune type system.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// use std::any::Hash;
+        ///
+        /// // Hashes are handed out by the host, scripts can only test for them.
+        /// assert!(!(42 is Hash));
+        /// ```
     })?;
 
     m.function_meta(type_of_val)?;

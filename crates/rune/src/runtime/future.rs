@@ -31,6 +31,16 @@ struct Vtable {
 
 /// A type-erased future that can only be unsafely polled in combination with
 /// the virtual machine that created it.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::future::Future;
+///
+/// let future = async { 42 };
+/// assert!(future is Future);
+/// assert_eq!(future.await, 42);
+/// ```
 #[derive(Any)]
 #[rune(crate)]
 #[rune(item = ::std::future, dismantle)]

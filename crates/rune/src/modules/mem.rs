@@ -7,6 +7,19 @@ use crate::runtime::{self, Formatter, Value, VmError};
 use crate::{Any, ContextError, Module};
 
 /// Working with memory.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::mem::snapshot;
+///
+/// let v = [1, 2, 3];
+/// let it = v.iter();
+/// assert_eq!(snapshot(v)?.shared(), 1);
+///
+/// drop(it);
+/// assert_eq!(snapshot(v)?.shared(), 0);
+/// ```
 #[rune::module(::std::mem)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
@@ -24,6 +37,7 @@ pub fn module() -> Result<Module, ContextError> {
     Ok(m)
 }
 
+/// The usage of a value at the time [`snapshot`] was called.
 #[derive(Any)]
 #[rune(item = ::std::mem)]
 struct Snapshot {

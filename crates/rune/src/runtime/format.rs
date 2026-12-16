@@ -42,6 +42,16 @@ impl fmt::Display for AlignmentFromStrError {
 }
 
 /// A format specification, wrapping an inner value.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::fmt::Format;
+///
+/// let value = #[builtin] format!("Hello", fill = '0', width = 10);
+/// assert!(value is Format);
+/// assert_eq!(format!("{value}"), "Hello00000");
+/// ```
 #[derive(Any, Debug, Clone, TryClone)]
 #[rune(item = ::std::fmt)]
 pub struct Format {

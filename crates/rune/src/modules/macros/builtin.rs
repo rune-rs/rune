@@ -6,6 +6,12 @@ use crate::macros::{quote, MacroContext, TokenStream};
 use crate::{ContextError, Module};
 
 /// Built-in macros.
+///
+/// # Examples
+///
+/// ```rune
+/// println!("{}:{}: Something happened", file!(), line!());
+/// ```
 #[rune::module(::std::macros::builtin)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?.with_unique("std::macros::builtin");

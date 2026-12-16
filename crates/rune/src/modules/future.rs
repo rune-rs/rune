@@ -6,6 +6,16 @@ use crate::runtime::{self, Future, Inline, Repr, SelectFuture, Value, VmError, V
 use crate::{ContextError, Module, TypeHash};
 
 /// Asynchronous computations.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::future;
+///
+/// let a = async { 1 };
+/// let b = async { 2 };
+/// assert_eq!(future::join((a, b)).await, (1, 2));
+/// ```
 #[rune::module(::std::future)]
 pub fn module() -> Result<Module, ContextError> {
     let mut module = Module::from_meta(self::module__meta)?;
