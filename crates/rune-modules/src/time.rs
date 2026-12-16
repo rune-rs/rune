@@ -39,9 +39,19 @@ use rune::{docstring, item, Any, ContextError, Module, ToConstValue};
 
 const NANOS_PER_SEC: u32 = 1_000_000_000;
 
-/// Construct the `time` module.
+/// Measuring and waiting for time.
+///
+/// # Examples
+///
+/// ```rune
+/// use time::Duration;
+///
+/// let duration = Duration::from_millis(1500);
+/// assert_eq!(duration.as_secs(), 1);
+/// ```
+#[rune::module(::time)]
 pub fn module(_stdio: bool) -> Result<Module, ContextError> {
-    let mut m = Module::with_crate("time")?;
+    let mut m = Module::from_meta(self::module__meta)?;
 
     m.function_meta(sleep)?;
     m.function_meta(interval)?;
@@ -214,8 +224,7 @@ pub fn module(_stdio: bool) -> Result<Module, ContextError> {
     m.implement_trait::<Instant>(item!(::std::clone::Clone))?;
 
     m.ty::<Interval>()?;
-    m.function("tick", Interval::tick)
-        .build_associated::<Interval>()?;
+    m.function_meta(Interval::tick__meta)?;
     m.function_meta(Interval::reset__meta)?;
     m.function_meta(Interval::reset_immediately__meta)?;
     m.function_meta(Interval::reset_after__meta)?;
@@ -894,6 +903,19 @@ mod const_duration {
 /// This type allows you to wait on a sequence of instants with a certain
 /// duration between each instant. Unlike calling [`sleep`] in a loop, this lets
 /// you count the time spent between the calls to [`sleep`] as well.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// use time::Duration;
+///
+/// let interval = time::interval(Duration::from_secs(1));
+///
+/// loop {
+///     interval.tick().await;
+///     println!("tick");
+/// }
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::time)]
 pub struct Interval {
@@ -913,7 +935,7 @@ impl Interval {
     /// ```rune,no_run
     /// use time::Duration;
     ///
-    /// let  interval = time::interval(Duration::from_millis(10));
+    /// let interval = time::interval(Duration::from_millis(10));
     ///
     /// interval.tick().await;
     /// println!("approximately 0ms have elapsed. The first tick completes immediately.");
@@ -922,6 +944,7 @@ impl Interval {
     ///
     /// println!("approximately 20ms have elapsed...");
     /// ```
+    #[rune::function(keep, instance, path = Self::tick)]
     pub async fn tick(mut internal: Mut<Interval>) {
         internal.inner.tick().await;
     }
@@ -1047,6 +1070,16 @@ impl Interval {
 ///
 /// The size of an `Instant` struct may vary depending on the target operating
 /// system.
+///
+/// # Examples
+///
+/// ```rune
+/// use time::{Duration, Instant};
+///
+/// let start = Instant::now();
+/// let later = start + Duration::SECOND;
+/// assert_eq!(later.duration_since(start), Duration::SECOND);
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::time)]
 pub struct Instant {

@@ -33,9 +33,18 @@ use rune::alloc::{self, String};
 use rune::runtime::{Bytes, Value};
 use rune::{nested_try, ContextError, Module, VmError};
 
-/// Construct the `toml` module.
+/// Module for processing TOML.
+///
+/// # Examples
+///
+/// ```rune
+/// let object = #{"number": 42, "string": "Hello World"};
+/// let object = toml::from_string(toml::to_string(object)?)?;
+/// assert_eq!(object, #{"number": 42, "string": "Hello World"});
+/// ```
+#[rune::module(::toml)]
 pub fn module(_stdio: bool) -> Result<Module, ContextError> {
-    let mut module = Module::with_crate("toml")?;
+    let mut module = Module::from_meta(self::module__meta)?;
     module.function_meta(from_bytes)?;
     module.function_meta(from_string)?;
     module.function_meta(to_string)?;
@@ -44,21 +53,28 @@ pub fn module(_stdio: bool) -> Result<Module, ContextError> {
 }
 
 pub mod de {
-    //! Deserializer types for the toml module.
-
     use rune::alloc;
     use rune::alloc::fmt::TryWrite;
     use rune::runtime::Formatter;
     use rune::{Any, ContextError, Module};
 
+    /// Deserializer types for the toml module.
+    #[rune::module(::toml::de)]
     pub fn module(_stdio: bool) -> Result<Module, ContextError> {
-        let mut module = Module::with_crate_item("toml", ["de"])?;
+        let mut module = Module::from_meta(self::module__meta)?;
         module.ty::<Error>()?;
         module.function_meta(Error::display)?;
         module.function_meta(Error::debug)?;
         Ok(module)
     }
 
+    /// Error raised during TOML deserialization.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// assert!(toml::from_string("number =").is_err());
+    /// ```
     #[derive(Any)]
     #[rune(item = ::toml::de)]
     pub(crate) struct Error {
@@ -85,21 +101,29 @@ pub mod de {
 }
 
 pub mod ser {
-    //! Serializer types for the toml module.
-
     use rune::alloc;
     use rune::alloc::fmt::TryWrite;
     use rune::runtime::Formatter;
     use rune::{Any, ContextError, Module};
 
+    /// Serializer types for the toml module.
+    #[rune::module(::toml::ser)]
     pub fn module(_stdio: bool) -> Result<Module, ContextError> {
-        let mut module = Module::with_crate_item("toml", ["ser"])?;
+        let mut module = Module::from_meta(self::module__meta)?;
         module.ty::<Error>()?;
         module.function_meta(Error::display)?;
         module.function_meta(Error::debug)?;
         Ok(module)
     }
 
+    /// Error raised during TOML serialization.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// // A TOML document must be a table.
+    /// assert!(toml::to_string(42).is_err());
+    /// ```
     #[derive(Any)]
     #[rune(item = ::toml::ser)]
     pub(crate) struct Error {
@@ -126,6 +150,13 @@ pub mod ser {
 }
 
 /// Convert bytes of TOML into a rune value.
+///
+/// # Examples
+///
+/// ```rune
+/// let object = toml::from_bytes(b"number = 42")?;
+/// assert_eq!(object, #{"number": 42});
+/// ```
 #[rune::function]
 fn from_bytes(bytes: &[u8]) -> Result<Result<Value, Value>, VmError> {
     let bytes = match std::str::from_utf8(bytes) {
@@ -140,18 +171,39 @@ fn from_bytes(bytes: &[u8]) -> Result<Result<Value, Value>, VmError> {
 }
 
 /// Convert a string of TOML into a rune value.
+///
+/// # Examples
+///
+/// ```rune
+/// let object = toml::from_string("number = 42")?;
+/// assert_eq!(object, #{"number": 42});
+/// ```
 #[rune::function]
 fn from_string(string: &str) -> Result<Value, de::Error> {
     Ok(toml::from_str(string)?)
 }
 
 /// Convert any value to a toml string.
+///
+/// # Examples
+///
+/// ```rune
+/// let string = toml::to_string(#{"number": 42})?;
+/// assert_eq!(toml::from_string(string)?, #{"number": 42});
+/// ```
 #[rune::function]
 fn to_string(value: Value) -> alloc::Result<Result<String, ser::Error>> {
     Ok(Ok(String::try_from(nested_try!(toml::to_string(&value)))?))
 }
 
 /// Convert any value to toml bytes.
+///
+/// # Examples
+///
+/// ```rune
+/// let bytes = toml::to_bytes(#{"number": 42})?;
+/// assert_eq!(toml::from_bytes(bytes)?, #{"number": 42});
+/// ```
 #[rune::function]
 fn to_bytes(value: Value) -> alloc::Result<Result<Bytes, ser::Error>> {
     let string = String::try_from(nested_try!(toml::to_string(&value)))?;

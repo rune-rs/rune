@@ -31,13 +31,29 @@ use rune::{ContextError, Module};
 use std::io;
 use tokio::fs;
 
-/// Construct the `fs` module.
+/// Asynchronous filesystem operations.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// let contents = fs::read_to_string("file.txt").await?;
+/// println!("{contents}");
+/// ```
+#[rune::module(::fs)]
 pub fn module(_stdio: bool) -> Result<Module, ContextError> {
-    let mut module = Module::with_crate("fs")?;
-    module.function("read_to_string", read_to_string).build()?;
+    let mut module = Module::from_meta(self::module__meta)?;
+    module.function_meta(read_to_string)?;
     Ok(module)
 }
 
+/// Read the entire contents of a file into a string.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// let contents = fs::read_to_string("file.txt").await?;
+/// ```
+#[rune::function]
 async fn read_to_string(path: String) -> io::Result<String> {
     fs::read_to_string(&path).await
 }

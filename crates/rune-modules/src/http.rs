@@ -1371,6 +1371,15 @@ pub fn module(_stdio: bool) -> Result<Module, ContextError> {
 }
 
 /// An error returned by methods in the `http` module.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// match http::get("http://example.com").await {
+///     Ok(response) => println!("{}", response.status()),
+///     Err(error) => println!("request failed: {error}"),
+/// }
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::http)]
 pub struct Error {
@@ -1393,6 +1402,13 @@ impl Error {
 }
 
 /// An asynchronous Client to make Requests with.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// let client = http::Client::new();
+/// let response = client.get("http://example.com").send().await?;
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::http)]
 struct Client {
@@ -1400,6 +1416,13 @@ struct Client {
 }
 
 /// A Response to a submitted `Request`.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// let response = http::get("http://example.com").await?;
+/// let body = response.text().await?;
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::http)]
 pub struct Response {
@@ -1468,6 +1491,13 @@ impl Response {
     }
 
     /// Get the status code of the response.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// let response = http::get("http://example.com").await?;
+    /// println!("{}", response.status());
+    /// ```
     #[rune::function(keep, instance)]
     fn status(&self) -> StatusCode {
         StatusCode {
@@ -1476,6 +1506,13 @@ impl Response {
     }
 
     /// Get the version of the response.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// let response = http::get("http://example.com").await?;
+    /// println!("{:?}", response.version());
+    /// ```
     #[rune::function(keep, instance)]
     fn version(&self) -> Version {
         Version {
@@ -1490,6 +1527,16 @@ impl Response {
     /// - The server didn't send a `content-length` header.
     /// - The response is compressed and automatically decoded (thus changing
     ///   the actual decoded length).
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// let response = http::get("http://example.com").await?;
+    ///
+    /// if let Some(length) = response.content_length() {
+    ///     println!("{length} bytes");
+    /// }
+    /// ```
     #[rune::function(keep, instance)]
     fn content_length(&self) -> Option<u64> {
         self.response.content_length()
@@ -1497,6 +1544,15 @@ impl Response {
 }
 
 /// An HTTP status code.
+///
+/// # Examples
+///
+/// ```rune
+/// use http::StatusCode;
+///
+/// let status = StatusCode::NOT_FOUND;
+/// assert_eq!(status.as_u16(), 404);
+/// ```
 #[derive(Debug, Any, PartialEq, Eq, PartialOrd, Ord, ToConstValue)]
 #[rune(item = ::http)]
 pub struct StatusCode {
@@ -1574,6 +1630,15 @@ impl StatusCode {
     }
 
     /// Check if status is within 100-199.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// use http::StatusCode;
+    ///
+    /// assert!(StatusCode::CONTINUE.is_informational());
+    /// assert!(!StatusCode::OK.is_informational());
+    /// ```
     #[inline]
     #[rune::function(keep, instance)]
     fn is_informational(&self) -> bool {
@@ -1581,6 +1646,15 @@ impl StatusCode {
     }
 
     /// Check if status is within 200-299.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// use http::StatusCode;
+    ///
+    /// assert!(StatusCode::OK.is_success());
+    /// assert!(!StatusCode::NOT_FOUND.is_success());
+    /// ```
     #[inline]
     #[rune::function(keep, instance)]
     fn is_success(&self) -> bool {
@@ -1588,6 +1662,15 @@ impl StatusCode {
     }
 
     /// Check if status is within 300-399.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// use http::StatusCode;
+    ///
+    /// assert!(StatusCode::FOUND.is_redirection());
+    /// assert!(!StatusCode::OK.is_redirection());
+    /// ```
     #[inline]
     #[rune::function(keep, instance)]
     fn is_redirection(&self) -> bool {
@@ -1595,6 +1678,15 @@ impl StatusCode {
     }
 
     /// Check if status is within 400-499.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// use http::StatusCode;
+    ///
+    /// assert!(StatusCode::NOT_FOUND.is_client_error());
+    /// assert!(!StatusCode::OK.is_client_error());
+    /// ```
     #[inline]
     #[rune::function(keep, instance)]
     fn is_client_error(&self) -> bool {
@@ -1602,6 +1694,15 @@ impl StatusCode {
     }
 
     /// Check if status is within 500-599.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// use http::StatusCode;
+    ///
+    /// assert!(StatusCode::INTERNAL_SERVER_ERROR.is_server_error());
+    /// assert!(!StatusCode::OK.is_server_error());
+    /// ```
     #[inline]
     #[rune::function(keep, instance)]
     fn is_server_error(&self) -> bool {
@@ -1930,6 +2031,17 @@ impl Version {
 /// A builder to construct the properties of a Request.
 ///
 /// To construct a RequestBuilder, refer to the [`Client`] documentation.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// let client = http::Client::new();
+///
+/// let response = client.get("http://example.com")
+///     .header("Accept", "text/html")
+///     .send()
+///     .await?;
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::http)]
 pub struct RequestBuilder {

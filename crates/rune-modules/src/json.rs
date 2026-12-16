@@ -59,6 +59,12 @@ pub fn module(_stdio: bool) -> Result<Module, ContextError> {
 #[derive(Any)]
 #[rune(item = ::json)]
 /// Error type raised during JSON serialization.
+///
+/// # Examples
+///
+/// ```rune
+/// assert!(json::from_string("{").is_err());
+/// ```
 struct Error {
     error: serde_json::Error,
 }
