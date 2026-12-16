@@ -2,7 +2,7 @@
 
 prelude!();
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use rune::support::Error;
 
 use rune::compile::Named;
 use rune::runtime::{MaybeTypeOf, ToValue, Type, TypeOf};
@@ -54,7 +54,7 @@ fn compile(mut sources: Sources) -> Result<Vm> {
         let mut out = termcolor::Buffer::no_color();
         diagnostics.emit(&mut out, &sources)?;
         let out = String::from_utf8(out.into_inner())?;
-        bail!("{out}")
+        return Err(Error::msg(out));
     }
 
     let unit = result?;
@@ -80,34 +80,34 @@ fn test_generic() -> Result<()> {
 
             $(
                 let t1: Generic<$ty> = Generic { data: $value };
-                let value = vm.call(["get_value"], (t1,)).with_context(|| anyhow!("{}: get_value: Working call", stringify!($ty)))?;
-                let value: $ty = rune::from_value(value).with_context(|| anyhow!("{}: get_value: Output value", stringify!($ty)))?;
+                let value = vm.call(["get_value"], (t1,)).context(Message::WorkingCall(stringify!($ty), "get_value"))?;
+                let value: $ty = rune::from_value(value).context(Message::OutputValue(stringify!($ty), "get_value"))?;
                 assert_eq!(value, $value);
             )*
 
             $(
                 let t1: Generic<$ty> = Generic { data: $value };
-                let value = vm.call(["get_data"], (t1,)).with_context(|| anyhow!("{}: get_data: Working call", stringify!($ty)))?;
-                let value: $ty = rune::from_value(value).with_context(|| anyhow!("{}: get_data: Output value", stringify!($ty)))?;
+                let value = vm.call(["get_data"], (t1,)).context(Message::WorkingCall(stringify!($ty), "get_data"))?;
+                let value: $ty = rune::from_value(value).context(Message::OutputValue(stringify!($ty), "get_data"))?;
                 assert_eq!(value, $value);
             )*
 
             $(
                 let mut t1: Generic<$ty> = Generic { data: $value };
-                let _ = vm.call(["set_data"], (&mut t1, $set)).with_context(|| anyhow!("{}: set_data: Working call", stringify!($ty)))?;
+                let _ = vm.call(["set_data"], (&mut t1, $set)).context(Message::WorkingCall(stringify!($ty), "set_data"))?;
                 assert_eq!(t1.data, $set);
             )*
 
             $(
                 let t1: Generic<$ty> = Generic { data: $value };
-                let value = vm.call([stringify!($function)], (t1,)).with_context(|| anyhow!("{}: {}: Working call", stringify!($ty), stringify!($function)))?;
-                let value: $ty = rune::from_value(value).with_context(|| anyhow!("{}: {}: Output value", stringify!($ty), stringify!($function)))?;
+                let value = vm.call([stringify!($function)], (t1,)).context(Message::WorkingCall(stringify!($ty), stringify!($function)))?;
+                let value: $ty = rune::from_value(value).context(Message::OutputValue(stringify!($ty), stringify!($function)))?;
                 assert_eq!(value, $value);
             )*
 
             $(
-                let value = vm.call([stringify!($function_ty)], ()).with_context(|| anyhow!("{}: {}: Working call", stringify!($ty), stringify!($function_ty)))?;
-                let value: Type = rune::from_value(value).with_context(|| anyhow!("{}: {}: Output value", stringify!($ty), stringify!($function_ty)))?;
+                let value = vm.call([stringify!($function_ty)], ()).context(Message::WorkingCall(stringify!($ty), stringify!($function_ty)))?;
+                let value: Type = rune::from_value(value).context(Message::OutputValue(stringify!($ty), stringify!($function_ty)))?;
                 assert_eq!(Generic::<$ty>::HASH, value.into_hash());
             )*
         };

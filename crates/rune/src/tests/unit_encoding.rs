@@ -135,7 +135,7 @@ fn fields_are_encoded_in_order_of_their_name() -> Result<()> {
 #[test]
 fn debug_information_is_in_order() -> Result<()> {
     let unit = compile()?;
-    let debug = unit.debug_info().context("missing debug info")?;
+    let debug = unit.debug_info().context(Message::MissingDebugInfo)?;
 
     // With fewer entries a hash map could be in order by chance.
     assert!(debug.instructions.len() >= 5);
@@ -158,7 +158,7 @@ fn debug_information_is_in_order() -> Result<()> {
 #[cfg(feature = "byte-code")]
 fn debug_information_survives_being_encoded() -> Result<()> {
     let unit = compile()?;
-    let debug = unit.debug_info().context("missing debug info")?;
+    let debug = unit.debug_info().context(Message::MissingDebugInfo)?;
 
     let bytes = musli::storage::to_vec(debug)?;
     let from_bytes = musli::storage::from_slice::<DebugInfo>(&bytes)?;

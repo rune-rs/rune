@@ -30,13 +30,13 @@ use crate::{Source, SourceId};
 /// })?;
 /// # Ok::<_, rune::support::Error>(())
 /// ```
-#[cfg(all(feature = "std", feature = "anyhow"))]
-#[cfg_attr(rune_docsrs, doc(cfg(all(feature = "std", feature = "anyhow"))))]
 pub fn test<F, O>(f: F) -> crate::support::Result<O>
 where
     F: FnOnce(&mut MacroContext<'_, '_, '_>) -> crate::support::Result<O>,
 {
     use rust_alloc::rc::Rc;
+
+    use because::Context as _;
 
     use crate::compile::{NoopCompileVisitor, NoopSourceLoader, Pool, Prelude, UnitBuilder};
     use crate::hir;
@@ -44,7 +44,7 @@ where
     use crate::macros::Storage;
     use crate::query::Query;
     use crate::shared::{Consts, Gen};
-    use crate::support::Context as _;
+    use crate::support::Message;
     use crate::{Context, Diagnostics, Item, Options, Sources};
 
     let mut unit = UnitBuilder::default();
@@ -54,7 +54,7 @@ where
     let mut consts = Consts::default();
     let mut storage = Storage::default();
     let mut sources = Sources::default();
-    let mut pool = Pool::new().context("Failed to allocate pool")?;
+    let mut pool = Pool::new().context(Message::AllocatingPool)?;
     let mut visitor = NoopCompileVisitor::new();
     let mut diagnostics = Diagnostics::default();
     let mut source_loader = NoopSourceLoader::default();
@@ -84,19 +84,20 @@ where
 
     let (root_id, root_mod_id) = query
         .insert_root_mod(source_id, Span::empty())
-        .context("Failed to inserted root module")?;
+        .context(Message::InsertingRootModule)?;
 
     let item_meta = query
         .item_for("root item", root_id)
-        .context("Just inserted item meta does not exist")?;
+        .map_err(|error| crate::compile::Error::new(Span::empty(), error))
+        .context(Message::LookingUpRootItem)?;
 
     let tree = Rc::default();
 
     let mut idx = Indexer {
         q: query.borrow(),
         source_id,
-        items: Items::new(Item::new()).context("Failed to construct items")?,
-        scopes: Scopes::new().context("Failed to build indexer scopes")?,
+        items: Items::new(Item::new()).context(Message::ConstructingItems)?,
+        scopes: Scopes::new().context(Message::BuildingIndexerScopes)?,
         item: IndexItem::new(root_mod_id, root_id),
         nested_item: None,
         macro_depth: 0,
@@ -148,6 +149,7 @@ impl<'a, 'b, 'arena> MacroContext<'a, 'b, 'arena> {
     /// # Examples
     ///
     /// ```
+    /// # use because::Context as _;
     /// # use rune::support::*;
     /// use rune::ast;
     /// use rune::macros::{self, quote};
@@ -159,7 +161,7 @@ impl<'a, 'b, 'arena> MacroContext<'a, 'b, 'arena> {
     ///     let expr = p.parse_all::<ast::Expr>()?;
     ///     let value = cx.eval(&expr)?;
     ///
-    ///     let integer = value.as_integer::<u32>().context("Expected integer")?;
+    ///     let integer = value.as_integer::<u32>().context(Message::ConvertingToInteger)?;
     ///     assert_eq!(3, integer);
     ///     Ok(())
     /// })?;
@@ -305,6 +307,7 @@ impl<'a, 'b, 'arena> MacroContext<'a, 'b, 'arena> {
     /// # Examples
     ///
     /// ```
+    /// # use because::Context as _;
     /// # use rune::support::*;
     /// use rune::ast;
     /// use rune::macros::{self, quote};
@@ -317,7 +320,7 @@ impl<'a, 'b, 'arena> MacroContext<'a, 'b, 'arena> {
     ///     let expr = p.parse_all::<ast::Expr>()?;
     ///     let value = cx.eval(&expr)?;
     ///
-    ///     let integer = value.as_integer::<u32>().context("Expected integer")?;
+    ///     let integer = value.as_integer::<u32>().context(Message::ConvertingToInteger)?;
     ///     assert_eq!(3, integer);
     ///     Ok(())
     /// })?;

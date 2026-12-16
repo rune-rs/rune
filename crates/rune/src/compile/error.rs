@@ -137,11 +137,10 @@ impl From<io::Error> for ErrorKind {
     }
 }
 
-#[cfg(feature = "anyhow")]
-impl From<anyhow::Error> for ErrorKind {
+impl From<crate::support::Error> for ErrorKind {
     #[inline]
-    fn from(error: anyhow::Error) -> Self {
-        ErrorKind::msg(error)
+    fn from(error: crate::support::Error) -> Self {
+        ErrorKind::msg(format_args!("{error:#}"))
     }
 }
 

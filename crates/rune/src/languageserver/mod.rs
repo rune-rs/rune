@@ -29,9 +29,9 @@ use tokio::sync::Notify;
 use crate::alloc::{try_format, String};
 use crate::languageserver::envelope::Code;
 use crate::languageserver::state::State;
-use crate::support::Result;
 use crate::workspace::MANIFEST_FILE;
 use crate::{Context, Options};
+use anyhow::Result;
 
 use self::connection::Input;
 use self::state::StateEncoding;
@@ -59,7 +59,7 @@ use self::state::StateEncoding;
 ///     .with_stdio()
 ///     .build()?;
 ///
-/// # Ok::<_, rune::support::Error>(())
+/// # Ok::<_, Box<dyn std::error::Error>>(())
 /// ```
 pub fn builder() -> Builder<Unset, Unset> {
     Builder {

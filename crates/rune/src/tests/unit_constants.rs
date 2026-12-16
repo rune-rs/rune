@@ -14,7 +14,7 @@ fn test_get_const() -> Result<()> {
 
     assert_eq!(
         unit.constant(&hash!(LEET))
-            .context("missing constant")?
+            .context(Message::MissingConstant)?
             .to_value()?
             .as_signed()?,
         1337
@@ -40,7 +40,7 @@ fn test_get_const_re_export() -> Result<()> {
 
     assert_eq!(
         unit.constant(&hash!(LEET))
-            .context("missing constant")?
+            .context(Message::MissingConstant)?
             .to_value()?
             .as_signed()?,
         1337

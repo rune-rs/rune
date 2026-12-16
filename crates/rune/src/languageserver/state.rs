@@ -1695,8 +1695,10 @@ impl<'a> ScriptSourceLoader<'a> {
         b.push(last);
         b.push("mod.rn");
 
-        let a_url = crate::languageserver::url::from_file_path(&a).with_span(span)?;
-        let b_url = crate::languageserver::url::from_file_path(&b).with_span(span)?;
+        let a_url = crate::languageserver::url::from_file_path(&a)
+            .map_err(|error| crate::compile::Error::msg(span, error))?;
+        let b_url = crate::languageserver::url::from_file_path(&b)
+            .map_err(|error| crate::compile::Error::msg(span, error))?;
 
         Ok(Some([(a_url, a), (b_url, b)]))
     }

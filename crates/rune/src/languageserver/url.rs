@@ -7,7 +7,7 @@ use anyhow::anyhow;
 use crate::alloc::fmt::TryWrite;
 use crate::alloc::prelude::*;
 use crate::alloc::String;
-use crate::support::Result;
+use anyhow::Result;
 
 use lsp::Uri;
 use percent_encoding::{percent_encode, AsciiSet, CONTROLS};

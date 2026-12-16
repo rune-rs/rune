@@ -84,13 +84,14 @@ impl Sources {
     /// # Examples
     ///
     /// ```
-    /// # use anyhow::Context;
+    /// use because::Context as _;
+    /// use rune::support::Message;
     /// use rune::{Sources, Source};
     ///
     /// let mut sources = Sources::new();
     /// let id = sources.insert(Source::new("<memory>", "pub fn main() { 10 }")?)?;
     ///
-    /// let source = sources.get(id).context("expected source")?;
+    /// let source = sources.get(id).context(Message::MissingSource)?;
     ///
     /// assert_eq!(source.name(), "<memory>");
     /// # Ok::<_, rune::support::Error>(())
