@@ -570,7 +570,7 @@ impl Editor {
 
         let config = props.config(self.side == Some(Side::Instructions));
 
-        self.generation += 1;
+        self.generation = self.generation.wrapping_add(1);
         self.running = true;
 
         let generation = self.generation;
@@ -621,18 +621,22 @@ impl Editor {
         let bottom = view.bottom() - margin.min(view.height() / 3.0);
 
         if target.top() < top {
-            editor.set_scroll_top(editor.scroll_top() - (top - target.top()).ceil() as i32);
+            let by = (top - target.top()).ceil() as i32;
+            editor.set_scroll_top(editor.scroll_top().saturating_sub(by));
         } else if target.bottom() > bottom {
-            editor.set_scroll_top(editor.scroll_top() + (target.bottom() - bottom).ceil() as i32);
+            let by = (target.bottom() - bottom).ceil() as i32;
+            editor.set_scroll_top(editor.scroll_top().saturating_add(by));
         }
 
         let left = view.left() + gutter + line;
         let right = view.right() - line * 2.0;
 
         if target.left() < left {
-            editor.set_scroll_left(editor.scroll_left() - (left - target.left()).ceil() as i32);
+            let by = (left - target.left()).ceil() as i32;
+            editor.set_scroll_left(editor.scroll_left().saturating_sub(by));
         } else if target.left() > right {
-            editor.set_scroll_left(editor.scroll_left() + (target.left() - right).ceil() as i32);
+            let by = (target.left() - right).ceil() as i32;
+            editor.set_scroll_left(editor.scroll_left().saturating_add(by));
         }
     }
 
@@ -643,16 +647,18 @@ impl Editor {
         let mut kinds = vec![None::<&'static str>; lines];
 
         for mark in &self.marks {
-            let line = line_of(&self.text, mark.start).min(lines - 1);
+            let line = line_of(&self.text, mark.start).min(lines.saturating_sub(1));
 
-            if kinds[line] != Some("error") {
-                kinds[line] = Some(mark.kind);
+            if let Some(kind) = kinds.get_mut(line) {
+                if *kind != Some("error") {
+                    *kind = Some(mark.kind);
+                }
             }
         }
 
         let rows = kinds.into_iter().enumerate().map(|(line, kind)| {
             let Some(kind) = kind else {
-                return html! { <div class="rune-gutter-line">{line + 1}</div> };
+                return html! { <div class="rune-gutter-line">{line.saturating_add(1)}</div> };
             };
 
             let onmouseenter = ctx.link().callback(move |event: MouseEvent| {
@@ -672,7 +678,7 @@ impl Editor {
                 <div class={classes!("rune-gutter-line", "marked", kind)}
                     {onmouseenter} onmouseleave={ctx.link().callback(|_| Msg::Tip(None))}>
                     <span class={classes!("rune-gutter-marker", kind)}></span>
-                    {line + 1}
+                    {line.saturating_add(1)}
                 </div>
             }
         });
@@ -903,7 +909,9 @@ impl Editor {
             cuts.dedup();
 
             for pair in cuts.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
+                let &[a, b] = pair else {
+                    continue;
+                };
 
                 if a == caret && !placed {
                     out.push(html! { <span class="rune-caret"></span> });
@@ -1028,10 +1036,10 @@ fn marks(result: &WasmCompileResult, text: &str) -> Vec<Mark> {
         let mut end = floor(text, d.span.1.min(text.len())).max(start);
 
         if start == end {
-            if let Some(c) = text[end..].chars().next() {
-                end += c.len_utf8();
-            } else if let Some(c) = text[..start].chars().next_back() {
-                start -= c.len_utf8();
+            if let Some(c) = text.get(end..).and_then(|s| s.chars().next()) {
+                end = end.saturating_add(c.len_utf8());
+            } else if let Some(c) = text.get(..start).and_then(|s| s.chars().next_back()) {
+                start = start.saturating_sub(c.len_utf8());
             }
         }
 
@@ -1046,12 +1054,11 @@ fn marks(result: &WasmCompileResult, text: &str) -> Vec<Mark> {
     marks
 }
 
-fn floor(text: &str, mut at: usize) -> usize {
-    while !text.is_char_boundary(at) {
-        at -= 1;
-    }
-
-    at
+fn floor(text: &str, at: usize) -> usize {
+    (0..=at.min(text.len()))
+        .rev()
+        .find(|&at| text.is_char_boundary(at))
+        .unwrap_or(0)
 }
 
 fn trim_output(output: &str) -> Vec<String> {
@@ -1062,7 +1069,7 @@ fn trim_output(output: &str) -> Vec<String> {
 
             if count > LINE_TRIM {
                 let head = line.chars().take(LINE_TRIM).collect::<String>();
-                format!("{head} ... ({} trimmed)", count - LINE_TRIM)
+                format!("{head} ... ({} trimmed)", count.saturating_sub(LINE_TRIM))
             } else {
                 line.to_owned()
             }
@@ -1070,7 +1077,7 @@ fn trim_output(output: &str) -> Vec<String> {
         .collect::<Vec<_>>();
 
     if lines.len() > LINES_TRIM {
-        let more = lines.len() - LINES_TRIM;
+        let more = lines.len().saturating_sub(LINES_TRIM);
         lines.truncate(LINES_TRIM);
         lines.push(format!("{more} more lines trimmed..."));
     }
@@ -1099,7 +1106,7 @@ fn byte_offset(text: &str, utf16: u32) -> usize {
             return index;
         }
 
-        count += c.len_utf16() as u32;
+        count = count.saturating_add(c.len_utf16() as u32);
     }
 
     text.len()
@@ -1127,7 +1134,8 @@ fn insert(textarea: &HtmlTextAreaElement, text: &str) {
     if !done {
         let _ = textarea.set_range_text(text);
         let end = textarea.selection_end().ok().flatten().unwrap_or(0);
-        let _ = textarea.set_selection_range(end + utf16(text), end + utf16(text));
+        let end = end.saturating_add(utf16(text));
+        let _ = textarea.set_selection_range(end, end);
 
         if let Ok(event) = web_sys::InputEvent::new("input") {
             let _ = textarea.dispatch_event(&event);
@@ -1156,9 +1164,14 @@ fn keydown(textarea: &HtmlTextAreaElement, event: &KeyboardEvent) -> bool {
     let e16 = textarea.selection_end().ok().flatten().unwrap_or(s16);
     let start = byte_offset(&value, s16);
     let end = byte_offset(&value, e16);
-    let before = value[..start].chars().next_back();
-    let after = value[end..].chars().next();
-    let line_start = value[..start].rfind('\n').map_or(0, |i| i + 1);
+
+    let (Some(head), Some(tail)) = (value.get(..start), value.get(end..)) else {
+        return false;
+    };
+
+    let before = head.chars().next_back();
+    let after = tail.chars().next();
+    let line_start = head.rfind('\n').map_or(0, |i| i.saturating_add(1));
 
     let select = |a: u32, b: u32| {
         let _ = textarea.set_selection_range(a, b);
@@ -1166,20 +1179,32 @@ fn keydown(textarea: &HtmlTextAreaElement, event: &KeyboardEvent) -> bool {
 
     match event.key().as_str() {
         "Tab" => {
-            let multiline = value[start..end].contains('\n');
+            let (Some(selected), Some(through)) = (value.get(start..end), value.get(..end)) else {
+                return false;
+            };
+
+            let multiline = selected.contains('\n');
 
             if !event.shift_key() && !multiline {
                 insert(textarea, "\t");
                 return true;
             }
 
-            let block_end = if end > start && value[..end].ends_with('\n') {
-                end - 1
+            let block_end = if end > start && through.ends_with('\n') {
+                end.saturating_sub(1)
             } else {
-                value[end..].find('\n').map_or(value.len(), |i| end + i)
+                tail.find('\n')
+                    .map_or(value.len(), |i| end.saturating_add(i))
             };
 
-            let block = &value[line_start..block_end];
+            let (Some(above), Some(block), Some(through)) = (
+                value.get(..line_start),
+                value.get(line_start..block_end),
+                value.get(..block_end),
+            ) else {
+                return false;
+            };
+
             let mut removed = 0;
 
             let lines = block
@@ -1193,14 +1218,16 @@ fn keydown(textarea: &HtmlTextAreaElement, event: &KeyboardEvent) -> bool {
                     let strip = if line.starts_with('\t') {
                         1
                     } else {
-                        (line.len() - line.trim_start_matches(' ').len()).min(4)
+                        line.len()
+                            .saturating_sub(line.trim_start_matches(' ').len())
+                            .min(4)
                     };
 
                     if n == 0 {
                         removed = strip;
                     }
 
-                    line[strip..].to_owned()
+                    line.get(strip..).unwrap_or(line).to_owned()
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -1209,12 +1236,12 @@ fn keydown(textarea: &HtmlTextAreaElement, event: &KeyboardEvent) -> bool {
                 return true;
             }
 
-            let ls16 = utf16(&value[..line_start]);
-            select(ls16, utf16(&value[..block_end]));
+            let ls16 = utf16(above);
+            select(ls16, utf16(through));
             insert(textarea, &lines);
 
             if multiline {
-                select(ls16, ls16 + utf16(&lines));
+                select(ls16, ls16.saturating_add(utf16(&lines)));
             } else {
                 let caret = s16.saturating_sub(removed as u32).max(ls16);
                 select(caret, caret);
@@ -1223,18 +1250,21 @@ fn keydown(textarea: &HtmlTextAreaElement, event: &KeyboardEvent) -> bool {
             true
         }
         "Enter" if !event.shift_key() => {
-            let line = &value[line_start..start];
-            let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
-            let open = value[..start]
-                .trim_end_matches([' ', '\t'])
-                .chars()
-                .next_back();
+            let Some(line) = head.get(line_start..) else {
+                return false;
+            };
+
+            let width = line
+                .len()
+                .saturating_sub(line.trim_start_matches([' ', '\t']).len());
+            let indent = line.get(..width).unwrap_or_default();
+            let open = head.trim_end_matches([' ', '\t']).chars().next_back();
             let mut text = format!("\n{indent}");
 
             match open.and_then(closer) {
                 Some(close) => {
                     text.push_str(if indent.ends_with(' ') { "    " } else { "\t" });
-                    let caret = s16 + utf16(&text);
+                    let caret = s16.saturating_add(utf16(&text));
 
                     if after == Some(close) {
                         text.push('\n');
@@ -1263,7 +1293,7 @@ fn keydown(textarea: &HtmlTextAreaElement, event: &KeyboardEvent) -> bool {
 
             if let Some(close) = closer(open) {
                 insert(textarea, &format!("{open}{close}"));
-                select(s16 + 1, s16 + 1);
+                select(s16.saturating_add(1), s16.saturating_add(1));
             }
 
             true
@@ -1271,7 +1301,7 @@ fn keydown(textarea: &HtmlTextAreaElement, event: &KeyboardEvent) -> bool {
         key @ (")" | "]" | "}" | "\"")
             if start == end && after.map(String::from).as_deref() == Some(key) =>
         {
-            select(s16 + 1, s16 + 1);
+            select(s16.saturating_add(1), s16.saturating_add(1));
             true
         }
         "\"" if start == end => {
@@ -1284,7 +1314,7 @@ fn keydown(textarea: &HtmlTextAreaElement, event: &KeyboardEvent) -> bool {
             }
 
             insert(textarea, "\"\"");
-            select(s16 + 1, s16 + 1);
+            select(s16.saturating_add(1), s16.saturating_add(1));
             true
         }
         "Backspace" if start == end => {
@@ -1298,7 +1328,7 @@ fn keydown(textarea: &HtmlTextAreaElement, event: &KeyboardEvent) -> bool {
                 return false;
             }
 
-            select(s16 - 1, s16 + 1);
+            select(s16.saturating_sub(1), s16.saturating_add(1));
             insert(textarea, "");
             true
         }

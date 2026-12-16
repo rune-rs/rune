@@ -27,6 +27,20 @@
 #![allow(clippy::collapsible_match)]
 #![allow(clippy::single_match)]
 #![allow(clippy::unused_unit)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic,
+        clippy::string_slice,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable,
+        clippy::unwrap_used
+    )
+)]
 
 use std::fmt;
 
@@ -295,7 +309,7 @@ async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<
     let instructions = if config.instructions {
         let mut out = termcolor::Buffer::no_color();
         unit.emit_instructions(&mut out, &sources, true)
-            .expect("dumping to string shouldn't fail");
+            .context(Message::DumpingInstructions)?;
         let text = diagnostics_output(out).context(Message::ConvertingInstructions)?;
         let rows = listing::rows(&unit, source_id, &text);
         (Some(text), rows)
@@ -408,12 +422,21 @@ async fn compile_with(input: String, config: Result<Config>) -> WasmCompileResul
     }
 }
 
+fn to_js<T>(value: &T) -> Result<JsValue, JsError>
+where
+    T: Serialize,
+{
+    <JsValue as JsValueSerdeExt>::from_serde(value)
+        .context(Message::WritingResult)
+        .map_err(|error: error::Error| JsError::new(&error.playground_text()))
+}
+
 #[wasm_bindgen]
-pub async fn compile(input: String, config: JsValue) -> JsValue {
+pub async fn compile(input: String, config: JsValue) -> Result<JsValue, JsError> {
     let config = JsValueSerdeExt::into_serde(&config).context(Message::ReadingConfig);
     let result = compile_with(input, config).await;
 
-    <JsValue as JsValueSerdeExt>::from_serde(&result).unwrap()
+    to_js(&result)
 }
 
 #[derive(Serialize)]
@@ -426,7 +449,7 @@ struct WasmHighlight {
 /// Classify `input` for syntax highlighting, as `{class, start, end}` byte
 /// spans which cover it.
 #[wasm_bindgen]
-pub fn highlight(input: &str) -> JsValue {
+pub fn highlight(input: &str) -> Result<JsValue, JsError> {
     let tokens = rune::highlight::highlight(input)
         .map(|tokens| {
             tokens
@@ -440,5 +463,5 @@ pub fn highlight(input: &str) -> JsValue {
         })
         .unwrap_or_default();
 
-    <JsValue as JsValueSerdeExt>::from_serde(&tokens).unwrap()
+    to_js(&tokens)
 }
