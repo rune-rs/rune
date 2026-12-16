@@ -52,6 +52,18 @@ use tokio::process;
 /// to be in scope.
 ///
 /// [Tokio]: https://tokio.rs
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// use process::{Command, Stdio};
+///
+/// let command = Command::new("ls");
+/// command.stdout(Stdio::piped());
+///
+/// let output = command.spawn()?.wait_with_output().await?;
+/// assert!(output.status.success());
+/// ```
 #[rune::module(::process)]
 pub fn module(_stdio: bool) -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
@@ -121,6 +133,17 @@ pub fn module(_stdio: bool) -> Result<Module, ContextError> {
 /// [`std::process::Command`]:
 ///     https://doc.rust-lang.org/std/process/struct.Command.html
 /// [`Child`]: struct@Child
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// use process::Command;
+///
+/// let command = Command::new("ls");
+/// command.arg("-l");
+///
+/// let status = command.spawn()?.wait().await?;
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::process)]
 struct Command {
@@ -238,6 +261,18 @@ impl Command {
     ///
     /// Set the first process argument, `argv[0]`, to something other than the
     /// default executable path.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::Command;
+    ///
+    /// let command = Command::new("sh");
+    /// command.arg0("my-shell");
+    /// command.args(["-c", "echo $0"]);
+    ///
+    /// let status = command.spawn()?.wait().await?;
+    /// ```
     #[cfg(unix)]
     #[rune::function(keep, instance)]
     fn arg0(&mut self, arg: &str) {
@@ -346,6 +381,19 @@ impl Command {
     /// If stronger guarantees are required, it is recommended to avoid dropping
     /// a [`Child`] handle where possible, and instead utilize
     /// `child.wait().await` or `child.kill().await` where possible.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::Command;
+    ///
+    /// let command = Command::new("sleep");
+    /// command.arg("10");
+    /// command.kill_on_drop(true);
+    ///
+    /// // The process is killed once `child` is dropped.
+    /// let child = command.spawn()?;
+    /// ```
     #[rune::function(keep, instance)]
     pub fn kill_on_drop(&mut self, kill_on_drop: bool) {
         self.inner.kill_on_drop(kill_on_drop);
@@ -440,6 +488,15 @@ impl Command {
 /// The `Command::kill_on_drop` method can be used to modify this behavior and
 /// kill the child process if the `Child` wrapper is dropped before it has
 /// exited.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// use process::Command;
+///
+/// let child = Command::new("ls").spawn()?;
+/// let status = child.wait().await?;
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::process)]
 struct Child {
@@ -502,6 +559,18 @@ impl Child {
     /// Once the child has been polled to completion this will return `None`.
     /// This is done to avoid confusion on platforms like Unix where the OS
     /// identifier could be reused once the process has completed.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::Command;
+    ///
+    /// let child = Command::new("ls").spawn()?;
+    ///
+    /// if let Some(id) = child.id() {
+    ///     println!("Spawned process {id}");
+    /// }
+    /// ```
     #[rune::function(keep, instance)]
     fn id(&self) -> Option<u32> {
         self.inner.id()
@@ -515,6 +584,19 @@ impl Child {
     /// after a kill is sent; to avoid this, the caller should ensure that
     /// either `child.wait().await` or `child.try_wait()` is invoked
     /// successfully.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::Command;
+    ///
+    /// let command = Command::new("sleep");
+    /// command.arg("10");
+    ///
+    /// let child = command.spawn()?;
+    /// child.start_kill()?;
+    /// let status = child.wait().await?;
+    /// ```
     #[rune::function(keep, instance)]
     fn start_kill(&mut self) -> io::Result<()> {
         self.inner.start_kill()
@@ -602,6 +684,19 @@ impl Child {
     /// order to capture the output into this `Output` it is necessary to create
     /// new pipes between parent and child. Use `stdout(Stdio::piped())` or
     /// `stderr(Stdio::piped())`, respectively, when creating a `Command`.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::{Command, Stdio};
+    ///
+    /// let command = Command::new("ls");
+    /// command.stdout(Stdio::piped());
+    ///
+    /// let child = command.spawn()?;
+    /// let output = child.wait_with_output().await?;
+    /// println!("Read {} bytes", output.stdout.len());
+    /// ```
     #[rune::function(keep, instance)]
     async fn wait_with_output(self) -> alloc::Result<io::Result<Output>> {
         let output = nested_try!(self.inner.wait_with_output().await);
@@ -627,6 +722,22 @@ impl Child {
 /// [`Command`], or the [`wait_with_output`] method of a [`Child`] process.
 ///
 /// [`wait_with_output`]: Child::wait_with_output
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// use process::{Command, Stdio};
+///
+/// let command = Command::new("ls");
+/// command.stdout(Stdio::piped());
+/// command.stderr(Stdio::piped());
+///
+/// let output = command.spawn()?.wait_with_output().await?;
+///
+/// if !output.status.success() {
+///     println!("Wrote {} bytes to stderr", output.stderr.len());
+/// }
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::process)]
 struct Output {
@@ -649,6 +760,18 @@ impl Output {
 }
 
 /// The exit status from a completed child process
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// use process::Command;
+///
+/// let status = Command::new("ls").spawn()?.wait().await?;
+///
+/// if let Some(code) = status.code() {
+///     println!("Exited with {code}");
+/// }
+/// ```
 #[derive(Debug, TryClone, Clone, Copy, Any)]
 #[rune(item = ::process)]
 struct ExitStatus {
@@ -723,6 +846,16 @@ impl ExitStatus {
 }
 
 /// Describes what to do with a standard I/O stream for a child process when passed to the stdin, stdout, and stderr methods of Command.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// use process::{Command, Stdio};
+///
+/// let command = Command::new("cat");
+/// command.stdin(Stdio::null());
+/// command.stdout(Stdio::piped());
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::process)]
 struct Stdio {
@@ -731,6 +864,15 @@ struct Stdio {
 
 impl Stdio {
     /// This stream will be ignored. This is the equivalent of attaching the stream to /dev/null.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::{Command, Stdio};
+    ///
+    /// let command = Command::new("ls");
+    /// command.stdin(Stdio::null());
+    /// ```
     #[rune::function(keep, path = Self::null)]
     fn null() -> Self {
         Self {
@@ -739,6 +881,15 @@ impl Stdio {
     }
 
     /// The child inherits from the corresponding parent descriptor. This is the default.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::{Command, Stdio};
+    ///
+    /// let command = Command::new("ls");
+    /// command.stdout(Stdio::inherit());
+    /// ```
     #[rune::function(keep, path = Self::inherit)]
     fn inherit() -> Self {
         Self {
@@ -747,6 +898,15 @@ impl Stdio {
     }
 
     /// A new pipe should be arranged to connect the parent and child processes.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::{Command, Stdio};
+    ///
+    /// let command = Command::new("ls");
+    /// command.stdout(Stdio::piped());
+    /// ```
     #[rune::function(keep, path = Self::piped)]
     fn piped() -> Self {
         Self {
@@ -761,10 +921,22 @@ impl Stdio {
 }
 
 macro_rules! stdio_stream {
-    ($name:ident, $stream:tt) => {
+    ($name:ident, $stream:tt, $program:tt, $other:tt, $other_program:tt) => {
         #[derive(Debug, Any)]
         #[rune(item = ::process)]
-        #[doc = concat!("The ", $stream, " stream for spawned children.")]
+        #[doc = concat!(" The ", $stream, " stream for spawned children.")]
+        ///
+        /// # Examples
+        ///
+        /// ```rune,no_run
+        /// use process::{Command, Stdio};
+        ///
+        #[doc = concat!(" let command = Command::new(\"", $program, "\");")]
+        #[doc = concat!(" command.", $stream, "(Stdio::piped());")]
+        ///
+        /// let child = command.spawn()?;
+        #[doc = concat!(" let ", $stream, " = child.", $stream, "()?;")]
+        /// ```
         struct $name {
             inner: process::$name,
         }
@@ -775,6 +947,21 @@ macro_rules! stdio_stream {
             /// This consumes the stream, as it can only be used once.
             ///
             /// Returns a Result<Stdio>
+            ///
+            /// # Examples
+            ///
+            /// ```rune,no_run
+            /// use process::{Command, Stdio};
+            ///
+            #[doc = concat!(" let command = Command::new(\"", $program, "\");")]
+            #[doc = concat!(" command.", $stream, "(Stdio::piped());")]
+            ///
+            /// let child = command.spawn()?;
+            #[doc = concat!(" let ", $stream, " = child.", $stream, "()?;")]
+            ///
+            #[doc = concat!(" let other = Command::new(\"", $other_program, "\");")]
+            #[doc = concat!(" other.", $other, "(", $stream, ".try_into_stdio()?);")]
+            /// ```
             #[rune::function(keep, instance)]
             fn try_into_stdio(self) -> io::Result<Stdio> {
                 Ok(Stdio {
@@ -789,6 +976,6 @@ macro_rules! stdio_stream {
         }
     };
 }
-stdio_stream!(ChildStdin, "stdin");
-stdio_stream!(ChildStdout, "stdout");
-stdio_stream!(ChildStderr, "stderr");
+stdio_stream!(ChildStdin, "stdin", "cat", "stdout", "ls");
+stdio_stream!(ChildStdout, "stdout", "ls", "stdin", "cat");
+stdio_stream!(ChildStderr, "stderr", "ls", "stdin", "cat");

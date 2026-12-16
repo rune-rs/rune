@@ -4,6 +4,17 @@ use rune::runtime::Formatter;
 use rune::Any;
 
 /// An os error returned by methods in the `rand` module.
+///
+/// # Examples
+///
+/// ```rune
+/// use rand::SmallRng;
+///
+/// match SmallRng::try_from_sys_rng() {
+///     Ok(rng) => println!("{}", rng.random::<u64>()),
+///     Err(error) => println!("{error}"),
+/// }
+/// ```
 #[derive(Debug, Any)]
 #[rune(item = ::rand)]
 pub(super) struct SysError {
