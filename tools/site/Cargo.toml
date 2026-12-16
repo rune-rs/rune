@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-anyhow = "1.0.104"
+because = "0.2.2"
 pulldown-cmark = { version = "0.13.0", default-features = false, features = ["html"] }
 rune = { version = "0.15.0", path = "../../crates/rune" }
 rune-wasm = { path = "../../crates/rune-wasm" }

@@ -1,10 +1,10 @@
 //! `site/home.toml`, the front page.
 
-use anyhow::Result;
 use rune_wasm::editor;
 use rune_wasm::model;
 use serde::Deserialize;
 
+use crate::error::Result;
 use crate::highlight::Highlighter;
 
 #[derive(Deserialize)]

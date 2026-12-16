@@ -3,10 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{bail, Context, Result};
 use wasm_bindgen_cli_support::Bindgen;
 
 use crate::digest;
+use crate::error::{Context, Message, Result};
 
 const GLUE: &str = r#"import init from "./rune_wasm.js";
 
@@ -28,10 +28,10 @@ pub fn build(root: &Path, out: &Path) -> Result<String> {
         .args(["build", "-p", "rune-wasm", "--release", "--lib"])
         .args(["--target", "wasm32-unknown-unknown"])
         .status()
-        .context("running cargo")?;
+        .context(Message::RunningCargo)?;
 
     if !status.success() {
-        bail!("building rune-wasm failed: {status}");
+        return Err(Message::BuildingWasm(status).into());
     }
 
     let target_dir = match env::var_os("CARGO_TARGET_DIR") {
@@ -43,23 +43,27 @@ pub fn build(root: &Path, out: &Path) -> Result<String> {
     let js = out.join("js");
 
     if js.exists() {
-        fs::remove_dir_all(&js)?;
+        fs::remove_dir_all(&js).with_context(|| Message::Removing(js.clone()))?;
     }
 
     let staging = js.join("staging");
-    fs::create_dir_all(&staging)?;
+    fs::create_dir_all(&staging).with_context(|| Message::CreatingDirectory(staging.clone()))?;
 
     Bindgen::new()
         .input_path(&input)
-        .web(true)?
+        .web(true)
+        .map_err(|error| format!("{error:#}"))
+        .context(Message::RunningWasmBindgen)?
         .out_name("rune_wasm")
         .generate(&staging)
-        .context("running wasm-bindgen")?;
+        .map_err(|error| format!("{error:#}"))
+        .context(Message::RunningWasmBindgen)?;
 
-    fs::write(staging.join("rune.js"), GLUE)?;
+    let glue = staging.join("rune.js");
+    fs::write(&glue, GLUE).with_context(|| Message::Writing(glue.clone()))?;
 
     let name = digest::of_tree(&staging)?;
-    fs::rename(&staging, js.join(&name))?;
+    fs::rename(&staging, js.join(&name)).with_context(|| Message::Renaming(staging.clone()))?;
     Ok(name)
 }
 
@@ -68,10 +72,8 @@ pub fn current(out: &Path) -> Result<String> {
     let js = out.join("js");
     let mut names = Vec::new();
 
-    for entry in fs::read_dir(&js)
-        .with_context(|| format!("{}: build without --no-wasm first", js.display()))?
-    {
-        let entry = entry?;
+    for entry in fs::read_dir(&js).with_context(|| Message::NoWasmBuild(js.clone()))? {
+        let entry = entry.with_context(|| Message::Reading(js.clone()))?;
 
         if entry.path().join("rune.js").is_file() {
             names.push(entry.file_name().to_string_lossy().into_owned());
@@ -80,10 +82,10 @@ pub fn current(out: &Path) -> Result<String> {
 
     match <[String; 1]>::try_from(names) {
         Ok([name]) => Ok(name),
-        Err(names) => bail!(
-            "{}: expected one build, found {}; build without --no-wasm",
-            js.display(),
-            names.len()
-        ),
+        Err(names) => Err(Message::WasmBuildCount {
+            path: js,
+            found: names.len(),
+        }
+        .into()),
     }
 }
