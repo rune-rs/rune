@@ -112,7 +112,11 @@ fn lazy_initialization() {
             let output: i64 = from_value(vm.call(["main"], ())?)?;
             assert_eq!(output, 42);
 
-            let n: i64 = from_value(globals.get(["N"])?.context("N to be initialized")?)?;
+            let n: i64 = from_value(
+                globals
+                    .get(["N"])?
+                    .context(Message::GlobalToBeInitialized("N"))?,
+            )?;
             assert_eq!(n, 41);
             Ok(())
         },
@@ -192,7 +196,11 @@ fn assignment_from_script() {
             let output: i64 = from_value(vm.call(["main"], ())?)?;
             assert_eq!(output, 42);
 
-            let n: i64 = from_value(globals.get(["N"])?.context("N to be initialized")?)?;
+            let n: i64 = from_value(
+                globals
+                    .get(["N"])?
+                    .context(Message::GlobalToBeInitialized("N"))?,
+            )?;
             assert_eq!(n, 42);
             Ok(())
         },
@@ -365,7 +373,11 @@ fn unused_static_still_gets_a_slot() {
             // Addressable by the caller even though no script reads it.
             globals.set(["UNUSED"], to_value(5i64)?)?;
             assert_eq!(
-                from_value::<i64>(globals.get(["UNUSED"])?.context("UNUSED")?)?,
+                from_value::<i64>(
+                    globals
+                        .get(["UNUSED"])?
+                        .context(Message::Global("UNUSED"))?
+                )?,
                 5
             );
             Ok(())
@@ -390,7 +402,11 @@ fn statics_in_modules() {
 
             assert_eq!(from_value::<i64>(vm.call(["main"], ())?)?, 4);
 
-            let n: i64 = from_value(globals.get(["inner", "N"])?.context("inner::N")?)?;
+            let n: i64 = from_value(
+                globals
+                    .get(["inner", "N"])?
+                    .context(Message::Global("inner::N"))?,
+            )?;
             assert_eq!(n, 4);
             Ok(())
         },
@@ -418,7 +434,7 @@ fn shared_through_function_value() {
             assert_eq!(f.call::<i64>(())?, 1);
             assert_eq!(f.call::<i64>(())?, 2);
 
-            let n: i64 = from_value(globals.get(["N"])?.context("N")?)?;
+            let n: i64 = from_value(globals.get(["N"])?.context(Message::Global("N"))?)?;
             assert_eq!(n, 2);
             Ok(())
         },
@@ -456,7 +472,7 @@ fn shared_through_generator() {
             let out: Vec<i64> = from_value(vm.call(["main"], ())?)?;
             assert_eq!(out, [1, 2]);
 
-            let n: i64 = from_value(globals.get(["N"])?.context("N")?)?;
+            let n: i64 = from_value(globals.get(["N"])?.context(Message::Global("N"))?)?;
             assert_eq!(n, 2);
             Ok(())
         },
@@ -481,7 +497,7 @@ fn shared_through_async() {
             let output: i64 = from_value(block_on(vm.async_call(["main"], ()))?)?;
             assert_eq!(output, 3);
 
-            let n: i64 = from_value(globals.get(["N"])?.context("N")?)?;
+            let n: i64 = from_value(globals.get(["N"])?.context(Message::Global("N"))?)?;
             assert_eq!(n, 2);
             Ok(())
         },
@@ -534,9 +550,11 @@ fn debug_names_are_recorded() {
         pub fn main() { N }
         "#,
         |unit, _| {
-            let debug = unit.debug_info().context("debug info")?;
-            let slot = unit.global_slot(&hash!(N)).context("slot for N")?;
-            let global = debug.global(slot).context("debug info for N")?;
+            let debug = unit.debug_info().context(Message::DebugInfo)?;
+            let slot = unit
+                .global_slot(&hash!(N))
+                .context(Message::GlobalSlot("N"))?;
+            let global = debug.global(slot).context(Message::GlobalDebugInfo("N"))?;
             assert_eq!(global.path.to_string(), "N");
             Ok(())
         },
@@ -621,7 +639,11 @@ fn declared_static_is_used_by_script() -> Result<()> {
             let mut vm = Vm::new(runtime, unit).with_globals(globals.clone());
             assert_eq!(from_value::<i64>(vm.call(["main"], ())?)?, 42);
 
-            let n: i64 = from_value(globals.get(["N"])?.context("N to be initialized")?)?;
+            let n: i64 = from_value(
+                globals
+                    .get(["N"])?
+                    .context(Message::GlobalToBeInitialized("N"))?,
+            )?;
             assert_eq!(n, 42);
             Ok(())
         },
@@ -698,7 +720,11 @@ fn declared_static_unused_by_script() -> Result<()> {
         // Addressable by the caller even though no script reads it.
         globals.set(["UNUSED"], to_value(5i64)?)?;
         assert_eq!(
-            from_value::<i64>(globals.get(["UNUSED"])?.context("UNUSED")?)?,
+            from_value::<i64>(
+                globals
+                    .get(["UNUSED"])?
+                    .context(Message::Global("UNUSED"))?
+            )?,
             5
         );
         Ok(())
@@ -722,7 +748,10 @@ fn declared_static_without_sources() -> Result<()> {
 
     let globals = Globals::new(unit)?;
     globals.set(["N"], to_value(3i64)?)?;
-    assert_eq!(from_value::<i64>(globals.get(["N"])?.context("N")?)?, 3);
+    assert_eq!(
+        from_value::<i64>(globals.get(["N"])?.context(Message::Global("N"))?)?,
+        3
+    );
     Ok(())
 }
 
@@ -733,9 +762,11 @@ fn declared_static_records_debug_name() -> Result<()> {
     statics.insert(["N"])?;
 
     with_declared(r#"pub fn main() { N }"#, &statics, |unit, _| {
-        let debug = unit.debug_info().context("debug info")?;
-        let slot = unit.global_slot(&hash!(N)).context("slot for N")?;
-        let global = debug.global(slot).context("debug info for N")?;
+        let debug = unit.debug_info().context(Message::DebugInfo)?;
+        let slot = unit
+            .global_slot(&hash!(N))
+            .context(Message::GlobalSlot("N"))?;
+        let global = debug.global(slot).context(Message::GlobalDebugInfo("N"))?;
         assert_eq!(global.path.to_string(), "N");
         Ok(())
     });

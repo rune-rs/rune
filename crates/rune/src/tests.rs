@@ -25,7 +25,7 @@ pub(crate) mod prelude {
         OwnedTuple, Protocol, RawAnyGuard, Ref, Shared, Stack, Tuple, TypeHash, TypeInfo, TypeOf,
         UnsafeToRef, VecTuple, VmErrorKind,
     };
-    pub(crate) use crate::support::Result;
+    pub(crate) use crate::support::{Message, Result};
     pub(crate) use crate::sync::Arc;
     pub(crate) use crate::tests::{eval, run};
     pub(crate) use crate::{
@@ -36,15 +36,15 @@ pub(crate) mod prelude {
 
     pub(crate) use rust_alloc::string::{String, ToString};
     pub(crate) use rust_alloc::vec::Vec;
-
-    pub(crate) use anyhow::Context as AnyhowContext;
 }
 
 use core::fmt;
 
 use rust_alloc::string::String;
 
-use anyhow::{Context as _, Error, Result};
+use because::Context as _;
+
+use crate::support::{Error, Message, Result};
 
 use crate::runtime::{Args, VmError};
 use crate::sync::Arc;
@@ -70,14 +70,14 @@ impl From<Error> for TestError {
 
 impl From<alloc::Error> for TestError {
     fn from(error: alloc::Error) -> Self {
-        TestError::Error(Error::new(error))
+        TestError::Error(Error::from(error))
     }
 }
 
 impl fmt::Display for TestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TestError::Error(error) => write!(f, "Build error: {error}"),
+            TestError::Error(error) => write!(f, "Build error: {error:#}"),
             TestError::VmError(error) => write!(f, "Vm error: {error}"),
         }
     }
@@ -86,7 +86,7 @@ impl fmt::Display for TestError {
 impl core::error::Error for TestError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            TestError::Error(error) => Some(error.as_ref()),
+            TestError::Error(error) => Some(error),
             TestError::VmError(error) => Some(error),
         }
     }
@@ -139,9 +139,11 @@ pub fn vm(
 
         diagnostics
             .emit(&mut buffer, sources)
-            .context("Emit diagnostics")?;
+            .context(Message::EmittingDiagnostics)?;
 
-        let error = Error::msg(String::from_utf8(buffer.into_inner()).context("Non utf-8 output")?);
+        let error = Error::msg(
+            String::from_utf8(buffer.into_inner()).context(Message::DecodingOutputUtf8)?,
+        );
         return Err(TestError::Error(error));
     };
 
@@ -205,9 +207,10 @@ where
         TestError::Error(error) => Err(error),
         TestError::VmError(e) => {
             let mut buffer = termcolor::Buffer::no_color();
-            e.emit(&mut buffer, &sources).context("Emit diagnostics")?;
+            e.emit(&mut buffer, &sources)
+                .context(Message::EmittingDiagnostics)?;
             let buffer =
-                String::from_utf8(buffer.into_inner()).context("Decode output as utf-8")?;
+                String::from_utf8(buffer.into_inner()).context(Message::DecodingOutputUtf8)?;
             Err(Error::msg(buffer))
         }
     }
@@ -246,7 +249,7 @@ where
     match run(&context, source, (), true) {
         Ok(output) => output,
         Err(error) => {
-            panic!("Program failed to run:\n{error}\n{source}");
+            panic!("Program failed to run:\n{error:#}\n{source}");
         }
     }
 }
@@ -416,6 +419,8 @@ macro_rules! prelude {
     () => {
         #[allow(unused_imports)]
         use crate::tests::prelude::*;
+        #[allow(unused_imports)]
+        use because::Context as _;
     };
 }
 

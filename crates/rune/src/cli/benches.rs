@@ -9,9 +9,9 @@ use crate::cli::{AssetKind, CommandBase, Config, ExitCode, Io, SharedFlags};
 use crate::modules::capture_io::CaptureIo;
 use crate::modules::test::Bencher;
 use crate::runtime::{Function, Unit, Value};
-use crate::support::Result;
 use crate::sync::Arc;
 use crate::{Context, Hash, ItemBuf, Sources, Vm};
+use anyhow::Result;
 
 use super::{Color, Stream};
 

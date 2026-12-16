@@ -1,7 +1,7 @@
 use super::Fragment;
 #[cfg(not(miri))]
 use super::Glob;
-use crate::support::Result;
+use anyhow::Result;
 
 #[test]
 fn test_fragment() -> Result<()> {

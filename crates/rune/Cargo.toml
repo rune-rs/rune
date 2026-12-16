@@ -28,8 +28,8 @@ byte-code = ["alloc", "musli02", "dep:musli", "musli/storage", "musli/std", "run
 capture-io = ["alloc", "parking_lot"]
 disable-io = ["alloc"]
 fmt = ["alloc", "anyhow"]
-std = ["alloc", "serde/std", "rune-core/std", "rune-alloc/std", "musli?/std", "musli-core02?/std", "anyhow?/std", "syntree/std", "tokio?/io-std"]
-alloc = ["rune-alloc/alloc", "rune-core/alloc", "serde?/alloc", "musli?/alloc", "musli-core02?/alloc"]
+std = ["alloc", "because/std", "serde/std", "rune-core/std", "rune-alloc/std", "musli?/std", "musli-core02?/std", "anyhow?/std", "syntree/std", "tokio?/io-std"]
+alloc = ["because/alloc", "rune-alloc/alloc", "rune-core/alloc", "serde?/alloc", "musli?/alloc", "musli-core02?/alloc"]
 musli02 = ["dep:musli-core02", "rune-core/musli02", "rune-alloc/musli02"]
 serde = ["dep:serde", "rune-alloc/serde", "relative-path?/serde"]
 
@@ -76,6 +76,7 @@ sha2 = { version = "0.11.0", optional = true }
 base64 = { version = "0.23.1", optional = true }
 rand = { version = "0.10.2", default-features = false, optional = true, features = ["thread_rng"] }
 unicode-ident = "1.0.12"
+because = { version = "0.2.2", default-features = false }
 
 [dev-dependencies]
 serde_json = "1.0.96"

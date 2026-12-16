@@ -918,8 +918,7 @@ rune_macros::binding! {
     #[cfg_attr(rune_docsrs, doc(cfg(feature = "std")))]
     impl ::std::io::Error for std::io::Error;
     impl ::std::string::FromUtf8Error for crate::alloc::string::FromUtf8Error;
-    #[cfg(feature = "anyhow")]
-    impl ::std::error::Error for anyhow::Error;
+    impl ::std::error::Error for crate::support::Error;
     impl ::std::fmt::Error for core::fmt::Error;
     impl ::std::char::ParseCharError for core::char::ParseCharError;
     impl ::std::num::ParseFloatError for core::num::ParseFloatError;

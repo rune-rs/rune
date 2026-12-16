@@ -7,9 +7,9 @@ use similar::{ChangeTag, TextDiff};
 use crate::alloc::prelude::*;
 use crate::alloc::BTreeSet;
 use crate::cli::{AssetKind, CommandBase, Config, Entry, EntryPoint, ExitCode, Io, SharedFlags};
-use crate::support::{Context, Result};
 use crate::termcolor::{Color, ColorSpec, WriteColor};
 use crate::{Diagnostics, Options, Source, Sources};
+use anyhow::{Context, Result};
 
 mod cli {
     use std::path::PathBuf;

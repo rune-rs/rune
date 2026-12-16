@@ -7,17 +7,17 @@ use crate::termcolor::{ColorChoice, StandardStream};
 macro_rules! capture {
     ($($tt:tt)*) => {{
         let capture = crate::modules::capture_io::CaptureIo::new();
-        let module = crate::modules::capture_io::module(&capture).context("building capture module")?;
+        let module = crate::modules::capture_io::module(&capture).context(Message::BuildingCaptureModule)?;
 
-        let mut context = Context::with_config(false).context("building context")?;
-        context.install(module).context("installing module")?;
+        let mut context = Context::with_config(false).context(Message::BuildingContext)?;
+        context.install(module).context(Message::InstallingModule)?;
 
         let runtime = Arc::try_new(context.runtime()?)?;
 
-        let source = Source::memory(stringify!($($tt)*)).context("building source")?;
+        let source = Source::memory(stringify!($($tt)*)).context(Message::BuildingSource)?;
 
         let mut sources = Sources::new();
-        sources.insert(source).context("inserting source")?;
+        sources.insert(source).context(Message::InsertingSource)?;
 
         let mut diagnostics = Diagnostics::new();
 

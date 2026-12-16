@@ -11,7 +11,7 @@ use handlebars::{
 };
 use serde::Serialize;
 
-use crate::support::Result;
+use anyhow::Result;
 
 /// A compiled template.
 pub(crate) struct Template {
