@@ -4,6 +4,7 @@ mod config;
 mod content;
 mod date;
 mod digest;
+mod error;
 mod feed;
 mod highlight;
 mod home;
@@ -12,12 +13,23 @@ mod wasm;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
-use anyhow::{bail, Context, Result};
+use crate::error::{Context, Message, Result};
 
 const USAGE: &str = "usage: site <build|serve> [-o DIR] [-p PORT] [--bind ADDR] [--no-wasm]";
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_default();
 
@@ -28,11 +40,19 @@ fn main() -> Result<()> {
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "-o" | "--out" => out = Some(PathBuf::from(args.next().context("missing directory")?)),
-            "-p" | "--port" => port = args.next().context("missing port")?.parse()?,
-            "--bind" => bind = args.next().context("missing address")?,
+            "-o" | "--out" => {
+                let dir = args.next().context(Message::MissingDirectory)?;
+                out = Some(PathBuf::from(dir));
+            }
+            "-p" | "--port" => {
+                let value = args.next().context(Message::MissingPort)?;
+                port = value
+                    .parse()
+                    .with_context(|| Message::ParsingPort(value.clone()))?;
+            }
+            "--bind" => bind = args.next().context(Message::MissingAddress)?,
             "--no-wasm" => wasm = false,
-            other => bail!("unknown argument `{other}`\n{USAGE}"),
+            other => return Err(Message::UnknownArgument(other.to_owned()).into()),
         }
     }
 
@@ -41,7 +61,7 @@ fn main() -> Result<()> {
     let out = out.unwrap_or_else(|| root.join("target/site"));
 
     if !matches!(command.as_str(), "build" | "serve") {
-        bail!("{USAGE}");
+        return Err(Message::Usage.into());
     }
 
     let js = if wasm {
@@ -82,25 +102,26 @@ pub fn build(site: &Path, out: &Path, js: &str) -> Result<()> {
         let path = site.join("static").join(reserved);
 
         if path.exists() {
-            bail!(
-                "{} would overwrite what the build writes to `{reserved}`; remove it",
-                path.display()
-            );
+            return Err(Message::Reserved { path, reserved }.into());
         }
     }
 
     if out.is_dir() {
-        for entry in fs::read_dir(out)? {
-            let entry = entry?;
+        let reading = || Message::Reading(out.to_owned());
+
+        for entry in fs::read_dir(out).with_context(reading)? {
+            let entry = entry.with_context(reading)?;
 
             if !KEEP.iter().any(|keep| entry.file_name() == *keep) {
                 let path = entry.path();
 
-                if path.is_dir() {
-                    fs::remove_dir_all(&path)?;
+                let removed = if path.is_dir() {
+                    fs::remove_dir_all(&path)
                 } else {
-                    fs::remove_file(&path)?;
-                }
+                    fs::remove_file(&path)
+                };
+
+                removed.with_context(|| Message::Removing(path.clone()))?;
             }
         }
     }
@@ -108,21 +129,21 @@ pub fn build(site: &Path, out: &Path, js: &str) -> Result<()> {
     let mut documents = vec![
         (
             String::from("site.json"),
-            serde_json::to_string(&content.site)?,
+            serde_json::to_string(&content.site).context(Message::Serializing("site.json"))?,
         ),
         (
             String::from("home.json"),
-            serde_json::to_string(&content.home)?,
+            serde_json::to_string(&content.home).context(Message::Serializing("home.json"))?,
         ),
     ];
 
     for page in &content.pages {
-        let json = serde_json::to_string(&page.document)?;
+        let json = serde_json::to_string(&page.document).context(Message::Serializing("a page"))?;
         documents.push((format!("pages/{}.json", page.name), json));
     }
 
     for post in &content.posts {
-        let json = serde_json::to_string(&post.document)?;
+        let json = serde_json::to_string(&post.document).context(Message::Serializing("a post"))?;
         documents.push((format!("posts/{}.json", post.name), json));
     }
 
@@ -144,7 +165,7 @@ pub fn build(site: &Path, out: &Path, js: &str) -> Result<()> {
 
     let assets = Assets {
         js,
-        style: digest::of([fs::read(site.join("static/style.css"))?.as_slice()]),
+        style: digest::of([read(&site.join("static/style.css"))?.as_slice()]),
         content: format!("/content/{version}"),
     };
 
@@ -186,8 +207,10 @@ pub fn build(site: &Path, out: &Path, js: &str) -> Result<()> {
     copy_tree(&site.join("static"), out)?;
 
     for asset in &content.assets {
-        let to = out.join(asset.strip_prefix(site.join("content"))?);
-        write(&to, &fs::read(asset)?)?;
+        let relative = asset
+            .strip_prefix(site.join("content"))
+            .with_context(|| Message::Relative(asset.clone()))?;
+        write(&out.join(relative), &read(asset)?)?;
     }
 
     Ok(())
@@ -244,24 +267,31 @@ fn shell(
     )
 }
 
+fn read(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).with_context(|| Message::Reading(path.to_owned()))
+}
+
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent)
+            .with_context(|| Message::CreatingDirectory(parent.to_owned()))?;
     }
 
-    fs::write(path, bytes).with_context(|| path.display().to_string())
+    fs::write(path, bytes).with_context(|| Message::Path(path.to_owned()))
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
+    let reading = || Message::Reading(from.to_owned());
+
+    for entry in fs::read_dir(from).with_context(reading)? {
+        let entry = entry.with_context(reading)?;
         let path = entry.path();
         let target = to.join(entry.file_name());
 
         if path.is_dir() {
             copy_tree(&path, &target)?;
         } else {
-            write(&target, &fs::read(&path)?)?;
+            write(&target, &read(&path)?)?;
         }
     }
 

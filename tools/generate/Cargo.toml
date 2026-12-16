@@ -8,4 +8,4 @@ publish = false
 serde = { version = "1.0.163", features = ["derive"] }
 serde_yaml = "0.9.21"
 genco = "0.20.0"
-anyhow = "1.0.71"
+because = "0.2.2"

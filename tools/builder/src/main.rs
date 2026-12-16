@@ -1,5 +1,7 @@
 //! A utility project for building and packaging Rune binaries.
 
+mod error;
+
 use std::env;
 use std::env::consts::{self, EXE_SUFFIX};
 use std::ffi::OsStr;
@@ -7,12 +9,23 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitCode};
 
-use anyhow::{anyhow, bail, Context as _, Result};
 use regex::Regex;
 
-fn main() -> Result<()> {
+use crate::error::{Context, Message, Result};
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
     let mut it = env::args();
     it.next();
 
@@ -21,13 +34,11 @@ fn main() -> Result<()> {
     while let Some(args) = it.next() {
         match args.as_str() {
             "--channel" => {
-                let name = it
-                    .next()
-                    .ok_or_else(|| anyhow!("expected argument to --channel"))?;
+                let name = it.next().context(Message::ExpectedChannel)?;
                 channel = Some(name.into_boxed_str())
             }
             other => {
-                bail!("Unsupported option `{}`", other);
+                return Err(Message::UnsupportedOption(other.to_owned()).into());
             }
         }
     }
@@ -59,16 +70,16 @@ impl Version {
     fn github_ref_version() -> Result<Version> {
         let version = match env::var("GITHUB_REF") {
             Ok(version) => version,
-            _ => bail!("missing: GITHUB_REF"),
+            _ => return Err(Message::MissingGithubRef.into()),
         };
 
         let mut it = version.split('/');
 
         let version = match (it.next(), it.next(), it.next()) {
             (Some("refs"), Some("tags"), Some(version)) => {
-                Version::open(version)?.ok_or_else(|| anyhow!("Expected valid version"))?
+                Version::open(version)?.context(Message::ExpectedValidVersion)?
             }
-            _ => bail!("expected GITHUB_REF: refs/tags/*"),
+            _ => return Err(Message::ExpectedTagRef.into()),
         };
 
         Ok(version)
@@ -76,7 +87,8 @@ impl Version {
 
     /// Open a version by matching it against the given string.
     pub fn open(version: impl AsRef<str>) -> Result<Option<Version>> {
-        let version_re = Regex::new(r"^(\d+)\.(\d+)\.(\d+)(-.+\.(\d+))?$")?;
+        let version_re = Regex::new(r"^(\d+)\.(\d+)\.(\d+)(-.+\.(\d+))?$")
+            .context(Message::CompilingVersionPattern)?;
         let version = version.as_ref();
 
         let m = match version_re.captures(version) {
@@ -84,10 +96,19 @@ impl Version {
             None => return Ok(None),
         };
 
-        let major: u32 = str::parse(&m[1])?;
-        let minor: u32 = str::parse(&m[2])?;
-        let patch: u32 = str::parse(&m[3])?;
-        let pre: Option<u32> = m.get(5).map(|s| str::parse(s.as_str())).transpose()?;
+        let parse = |s: &str| -> Result<u32> {
+            s.parse()
+                .with_context(|| Message::ParsingVersion(version.to_owned()))
+        };
+
+        let (Some(major), Some(minor), Some(patch)) = (m.get(1), m.get(2), m.get(3)) else {
+            return Ok(None);
+        };
+
+        let major = parse(major.as_str())?;
+        let minor = parse(minor.as_str())?;
+        let patch = parse(patch.as_str())?;
+        let pre = m.get(5).map(|s| parse(s.as_str())).transpose()?;
 
         Ok(Some(Self {
             base: version.to_string(),
@@ -129,10 +150,13 @@ where
             .collect::<Vec<_>>()
             .join(" ")
     );
-    let status = Command::new("cargo").args(args.as_ref()).status()?;
+    let status = Command::new("cargo")
+        .args(args.as_ref())
+        .status()
+        .context(Message::RunningCargo)?;
 
     if !status.success() {
-        bail!("Failed to run cargo");
+        return Err(Message::CargoFailed.into());
     }
 
     Ok(())
@@ -144,7 +168,7 @@ fn create_release_zip(
     sources: impl IntoIterator<Item: AsRef<Path>>,
 ) -> Result<()> {
     if !dest.is_dir() {
-        fs::create_dir_all(dest)?;
+        fs::create_dir_all(dest).with_context(|| Message::CreatingDirectory(dest.to_owned()))?;
     }
 
     let zip_file = dest.join(format!(
@@ -163,7 +187,7 @@ fn create_zip(file: &Path, sources: impl IntoIterator<Item: AsRef<Path>>) -> Res
     let options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
-    let out = fs::File::create(file)?;
+    let out = fs::File::create(file).with_context(|| Message::CreatingFile(file.to_owned()))?;
     let mut zip = zip::ZipWriter::new(out);
 
     for p in sources {
@@ -173,14 +197,17 @@ fn create_zip(file: &Path, sources: impl IntoIterator<Item: AsRef<Path>>) -> Res
         let file_name = p
             .file_name()
             .and_then(OsStr::to_str)
-            .ok_or_else(|| anyhow!("file name is not a string"))?;
+            .context(Message::FileNameNotString)?;
 
-        zip.start_file(file_name, options)?;
-        let mut from = fs::File::open(p)?;
-        io::copy(&mut from, &mut zip)?;
+        let adding = || Message::AddingToZip(p.to_owned());
+
+        zip.start_file(file_name, options).with_context(adding)?;
+        let mut from = fs::File::open(p).with_context(|| Message::OpeningFile(p.to_owned()))?;
+        io::copy(&mut from, &mut zip).with_context(adding)?;
     }
 
-    zip.finish()?;
+    zip.finish()
+        .with_context(|| Message::FinishingZip(file.to_owned()))?;
     Ok(())
 }
 
@@ -193,14 +220,17 @@ fn create_gz(output: impl AsRef<Path>, input: impl AsRef<Path>) -> Result<()> {
 
     println!("building: {}", output.display());
 
-    let input = fs::File::open(input)?;
-    let output = fs::File::create(output)?;
+    let compressing = || Message::Compressing(input.to_owned());
 
-    let mut input = io::BufReader::new(input);
-    let mut encoder = GzEncoder::new(output, Compression::default());
+    let source = fs::File::open(input).with_context(|| Message::OpeningFile(input.to_owned()))?;
+    let dest =
+        fs::File::create(output).with_context(|| Message::CreatingFile(output.to_owned()))?;
 
-    io::copy(&mut input, &mut encoder)?;
-    encoder.finish()?;
+    let mut source = io::BufReader::new(source);
+    let mut encoder = GzEncoder::new(dest, Compression::default());
+
+    io::copy(&mut source, &mut encoder).with_context(compressing)?;
+    encoder.finish().with_context(compressing)?;
     Ok(())
 }
 
@@ -210,7 +240,7 @@ fn do_build(build: Build) -> Result<()> {
     let upload = Path::new("dist");
 
     if !upload.is_dir() {
-        fs::create_dir_all(upload).context("creating upload directory")?;
+        fs::create_dir_all(upload).context(Message::CreatingUploadDirectory)?;
     }
 
     let rune = release_dir.join(format!("rune{EXE_SUFFIX}"));
@@ -218,18 +248,18 @@ fn do_build(build: Build) -> Result<()> {
 
     if !rune.is_file() {
         println!("building: {}", rune.display());
-        cargo(["build", "--release", "--bin", "rune"]).context("building rune")?;
+        cargo(["build", "--release", "--bin", "rune"]).context(Message::BuildingRune)?;
     }
 
     if !rune_languageserver.is_file() {
         println!("building: {}", rune_languageserver.display());
         cargo(["build", "--release", "--bin", "rune-languageserver"])
-            .context("building rune-languageserver")?;
+            .context(Message::BuildingLanguageServer)?;
     }
 
     // Create a zip file containing everything related to rune.
     create_release_zip(upload, &build, vec![&readme, &rune, &rune_languageserver])
-        .context("building .zip")?;
+        .context(Message::BuildingZip)?;
 
     if build.is_channel() {
         // Create rune and rune-languageserver gzips.
@@ -245,14 +275,14 @@ fn do_build(build: Build) -> Result<()> {
                 )),
                 path,
             )
-            .with_context(|| format!("building {name} .gz"))?;
+            .context(Message::BuildingGz(name))?;
 
             if consts::ARCH == "x86_64" {
                 create_gz(
                     upload.join(format!("{name}-{os}.gz", os = consts::OS)),
                     path,
                 )
-                .with_context(|| format!("building {name} .gz"))?;
+                .context(Message::BuildingGz(name))?;
             }
         }
     }

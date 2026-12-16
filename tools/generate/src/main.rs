@@ -1,9 +1,13 @@
-use anyhow::{Context as _, Result};
+mod error;
+
 use serde::Deserialize;
 use std::fs;
 use std::path::Path;
+use std::process::ExitCode;
 
 use genco::prelude::*;
+
+use crate::error::{Context, Message, Result};
 
 #[derive(Debug, Deserialize)]
 struct Keyword {
@@ -54,10 +58,20 @@ impl Token {
     }
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
     let asset = Path::new("assets").join("tokens.yaml");
-    let f = fs::File::open(&asset).context("opening asset file")?;
-    let tokens: Vec<Token> = serde_yaml::from_reader(f).context("reading yaml")?;
+    let f = fs::File::open(&asset).context(Message::OpeningAssetFile)?;
+    let tokens: Vec<Token> = serde_yaml::from_reader(f).context(Message::ReadingYaml)?;
 
     let keywords = tokens
         .iter()
@@ -443,7 +457,7 @@ fn buf_match(punct: &str) -> impl FormatInto<Rust> + '_ {
         let extra = 3usize
             .checked_sub(len)
             .expect("a punctuation should not be longer than 3");
-        let it = chars.into_iter().chain(std::iter::repeat('\0').take(extra));
+        let it = chars.into_iter().chain(std::iter::repeat_n('\0', extra));
 
         quote_in!(tokens => [$(for c in it join (, ) => $(format!("{:?}", c)))])
     })
@@ -456,11 +470,13 @@ fn write_tokens(output: &Path, tokens: rust::Tokens) -> Result<()> {
 
     let fmt = fmt::Config::from_lang::<Rust>().with_indentation(fmt::Indentation::Space(4));
 
-    let out = fs::File::create(output).context("opening output file")?;
+    let out = fs::File::create(output).context(Message::OpeningOutputFile)?;
     let mut w = fmt::IoWriter::new(out);
 
     let config = rust::Config::default().with_default_import(rust::ImportMode::Qualified);
 
-    tokens.format_file(&mut w.as_formatter(&fmt), &config)?;
+    tokens
+        .format_file(&mut w.as_formatter(&fmt), &config)
+        .with_context(|| Message::Formatting(output.to_owned()))?;
     Ok(())
 }

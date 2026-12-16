@@ -4,7 +4,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use rune_wasm::editor;
 use rune_wasm::model::{self, Block, Document, PostSummary, Site};
@@ -12,6 +11,7 @@ use serde::Deserialize;
 
 use crate::config::Config;
 use crate::date::Date;
+use crate::error::{Context, Message, Result};
 use crate::highlight::Highlighter;
 
 /// Marks where a post's summary ends.
@@ -74,7 +74,9 @@ pub fn load(site: &Path) -> Result<Content> {
     let mut assets = Vec::new();
 
     for path in files(&content)? {
-        let relative = path.strip_prefix(&content)?;
+        let relative = path
+            .strip_prefix(&content)
+            .with_context(|| Message::Relative(path.clone()))?;
 
         if path.extension().is_none_or(|e| e != "md") {
             assets.push(path);
@@ -85,13 +87,13 @@ pub fn load(site: &Path) -> Result<Content> {
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .context("file name")?;
+            .context(Message::FileName)?;
 
-        let context = || path.display().to_string();
+        let context = || Message::Path(path.clone());
         let title = front
             .title
             .clone()
-            .with_context(|| format!("{}: missing title", context()))?;
+            .with_context(|| Message::MissingTitle(path.clone()))?;
 
         match relative.parent().and_then(|p| p.to_str()) {
             Some("") => {
@@ -110,7 +112,7 @@ pub fn load(site: &Path) -> Result<Content> {
                 let date = front
                     .date
                     .as_ref()
-                    .with_context(|| format!("{}: missing date", context()))?;
+                    .with_context(|| Message::MissingDate(path.clone()))?;
                 let date = Date::from_toml(date)?;
                 let slug = slug(stem);
 
@@ -145,7 +147,7 @@ pub fn load(site: &Path) -> Result<Content> {
                     },
                 });
             }
-            _ => bail!("{}: content is either a page or a post", context()),
+            _ => return Err(Message::UnknownContent(path.clone()).into()),
         }
     }
 
@@ -179,23 +181,23 @@ pub fn load(site: &Path) -> Result<Content> {
 }
 
 fn read_toml<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T> {
-    let text = fs::read_to_string(path).with_context(|| path.display().to_string())?;
-    toml::from_str(&text).with_context(|| path.display().to_string())
+    let text = fs::read_to_string(path).with_context(|| Message::Path(path.to_owned()))?;
+    toml::from_str(&text).with_context(|| Message::Path(path.to_owned()))
 }
 
 /// Front matter between `+++` lines, then markdown.
 fn read_markdown(path: &Path) -> Result<(Front, String)> {
-    let text = fs::read_to_string(path).with_context(|| path.display().to_string())?;
+    let text = fs::read_to_string(path).with_context(|| Message::Path(path.to_owned()))?;
 
     let Some(rest) = text.strip_prefix("+++\n") else {
         return Ok((Front::default(), text));
     };
 
     let Some((front, body)) = rest.split_once("\n+++\n") else {
-        bail!("{}: unterminated front matter", path.display());
+        return Err(Message::UnterminatedFrontMatter(path.to_owned()).into());
     };
 
-    let front = toml::from_str(front).with_context(|| path.display().to_string())?;
+    let front = toml::from_str(front).with_context(|| Message::Path(path.to_owned()))?;
     Ok((front, body.to_owned()))
 }
 
@@ -204,8 +206,10 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut queue = vec![dir.to_owned()];
 
     while let Some(dir) = queue.pop() {
-        for entry in fs::read_dir(&dir)? {
-            let path = entry?.path();
+        let reading = || Message::Reading(dir.clone());
+
+        for entry in fs::read_dir(&dir).with_context(reading)? {
+            let path = entry.with_context(reading)?.path();
 
             if path.is_dir() {
                 queue.push(path);
@@ -315,7 +319,10 @@ fn render(highlighter: &Highlighter, markdown: &str, editors: bool) -> Result<Ve
                     let (source, prelude) = editor::Props::snippet(&body);
 
                     let config = match snippet.config {
-                        Some(config) => Some(serde_json::to_string(&config)?),
+                        Some(config) => Some(
+                            serde_json::to_string(&config)
+                                .context(Message::Serializing("a snippet config"))?,
+                        ),
                         None => None,
                     };
 
@@ -420,7 +427,7 @@ fn snippet(attributes: &str) -> Result<Snippet> {
     }
 
     let wrapper: Wrapper = toml::from_str(&format!("snippet = {attributes}"))
-        .with_context(|| format!("snippet attributes `{attributes}`"))?;
+        .with_context(|| Message::SnippetAttributes(attributes.to_owned()))?;
 
     Ok(wrapper.snippet)
 }

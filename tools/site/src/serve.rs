@@ -9,10 +9,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::SystemTime;
 
-use anyhow::Result;
+use crate::error::{Context, Message, Result};
 
 pub fn run(site: &Path, out: &Path, js: &str, bind: &str, port: u16) -> Result<()> {
-    let listener = TcpListener::bind((bind, port))?;
+    let listener = TcpListener::bind((bind, port)).with_context(|| Message::Listening {
+        bind: bind.to_owned(),
+        port,
+    })?;
     println!("Serving {} on http://{bind}:{port}/", out.display());
 
     let built = Arc::new(Mutex::new(modified(site)));
@@ -29,7 +32,7 @@ pub fn run(site: &Path, out: &Path, js: &str, bind: &str, port: u16) -> Result<(
 
         thread::spawn(move || {
             if let Err(error) = handle(stream, &site, &out, &js, &built) {
-                eprintln!("error: {error}");
+                eprintln!("error: {error:#}");
             }
         });
     }
@@ -45,15 +48,21 @@ fn handle(
     built: &Mutex<SystemTime>,
 ) -> Result<()> {
     let mut line = String::new();
-    let mut reader = BufReader::new(stream.try_clone()?);
-    reader.read_line(&mut line)?;
+    let mut reader = BufReader::new(stream.try_clone().context(Message::ReadingRequest)?);
+    reader
+        .read_line(&mut line)
+        .context(Message::ReadingRequest)?;
 
     // The rest of the request is not needed, but is read so that the client
     // does not see the connection reset under it.
     loop {
         let mut header = String::new();
 
-        if reader.read_line(&mut header)? == 0 || header == "\r\n" || header == "\n" {
+        let read = reader
+            .read_line(&mut header)
+            .context(Message::ReadingRequest)?;
+
+        if read == 0 || header == "\r\n" || header == "\n" {
             break;
         }
     }
@@ -76,7 +85,7 @@ fn handle(
         if now > *built {
             match crate::build(site, out, js) {
                 Ok(()) => println!("Rebuilt after a change"),
-                Err(error) => eprintln!("error: rebuilding: {error:?}"),
+                Err(error) => eprintln!("error: rebuilding: {error:#}"),
             }
 
             *built = now;
@@ -93,7 +102,7 @@ fn handle(
         );
     };
 
-    let body = fs::read(&file)?;
+    let body = fs::read(&file).with_context(|| Message::Reading(file.clone()))?;
     let body = if method == "HEAD" { &[][..] } else { &body[..] };
     respond(&mut stream, "200 OK", content_type(&file), body)
 }
@@ -121,8 +130,9 @@ fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]
         stream,
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
         body.len()
-    )?;
-    stream.write_all(body)?;
+    )
+    .context(Message::WritingResponse)?;
+    stream.write_all(body).context(Message::WritingResponse)?;
     Ok(())
 }
 

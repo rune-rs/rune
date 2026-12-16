@@ -1,6 +1,6 @@
 use std::fmt;
 
-use anyhow::{bail, Result};
+use crate::error::{Message, Result};
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -29,7 +29,7 @@ pub struct Date {
 impl Date {
     pub fn from_toml(value: &toml::value::Datetime) -> Result<Self> {
         let Some(date) = value.date else {
-            bail!("`{value}` has no date");
+            return Err(Message::NoDate(*value).into());
         };
 
         Ok(Self {

@@ -1,8 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
 use sha2::{Digest, Sha256};
+
+use crate::error::{Context, Message, Result};
 
 /// A short name for what `parts` are, which changes when any of them does.
 pub fn of<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
@@ -27,8 +28,10 @@ pub fn of_tree(dir: &Path) -> Result<String> {
     let mut queue = vec![dir.to_owned()];
 
     while let Some(dir) = queue.pop() {
-        for entry in fs::read_dir(&dir)? {
-            let path = entry?.path();
+        let reading = || Message::Reading(dir.clone());
+
+        for entry in fs::read_dir(&dir).with_context(reading)? {
+            let path = entry.with_context(reading)?.path();
 
             if path.is_dir() {
                 queue.push(path);
@@ -43,9 +46,12 @@ pub fn of_tree(dir: &Path) -> Result<String> {
     let mut parts = Vec::new();
 
     for file in &files {
-        let relative: PathBuf = file.strip_prefix(dir)?.into();
+        let relative: PathBuf = file
+            .strip_prefix(dir)
+            .with_context(|| Message::Relative(file.clone()))?
+            .into();
         parts.push(relative.to_string_lossy().into_owned().into_bytes());
-        parts.push(fs::read(file)?);
+        parts.push(fs::read(file).with_context(|| Message::Reading(file.clone()))?);
     }
 
     Ok(of(parts.iter().map(Vec::as_slice)))
