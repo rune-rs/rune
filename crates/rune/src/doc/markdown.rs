@@ -527,6 +527,30 @@ where
     Ok(())
 }
 
+/// The source of a line in an example, and whether it is shown.
+///
+/// Follows rustdoc: `# ` and a lone `#` hide a line, `##` stands for a literal
+/// `#`, and anything else starting with `#`, like `#[test]`, is code.
+fn example_line(line: &str) -> (&str, bool) {
+    let Some(rest) = line.strip_prefix('#') else {
+        return (line, true);
+    };
+
+    if rest.is_empty() {
+        return (rest, false);
+    }
+
+    if let Some(hidden) = rest.strip_prefix(' ') {
+        return (hidden, false);
+    }
+
+    if rest.starts_with('#') {
+        return (rest, true);
+    }
+
+    (line, true)
+}
+
 /// Render documentation.
 pub(super) fn render_code_by_syntax(
     syntax_set: &SyntaxSet,
@@ -542,18 +566,15 @@ pub(super) fn render_code_by_syntax(
         let line = line.as_ref();
         let line = line.strip_prefix(' ').unwrap_or(line);
 
-        if line.starts_with('#') {
-            if let Some(o) = out.as_mut() {
-                o.try_push_str(line.trim_start_matches('#'))?;
-                o.try_push('\n')?;
-            }
-
-            continue;
-        }
+        let (line, visible) = example_line(line);
 
         if let Some(o) = out.as_mut() {
             o.try_push_str(line)?;
             o.try_push('\n')?;
+        }
+
+        if !visible {
+            continue;
         }
 
         buf.clear();
@@ -575,18 +596,15 @@ pub(super) fn render_code_without_syntax(
         let line = line.as_ref();
         let line = line.strip_prefix(' ').unwrap_or(line);
 
-        if line.starts_with('#') {
-            if let Some(o) = out.as_mut() {
-                o.try_push_str(line.trim_start_matches('#'))?;
-                o.try_push('\n')?;
-            }
-
-            continue;
-        }
+        let (line, visible) = example_line(line);
 
         if let Some(o) = out.as_mut() {
             o.try_push_str(line)?;
             o.try_push('\n')?;
+        }
+
+        if !visible {
+            continue;
         }
 
         buf.try_push_str(line)?;
@@ -594,4 +612,33 @@ pub(super) fn render_code_without_syntax(
     }
 
     Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_code_without_syntax;
+    use crate::alloc::String;
+
+    /// An example whose attribute is taken for a hidden line is shown without
+    /// it, and is tested as code which does not compile.
+    #[test]
+    fn only_rustdoc_style_lines_are_hidden_from_examples() {
+        let lines = [
+            "#[test]",
+            "#![allow]",
+            "# hidden",
+            "#",
+            "## literal",
+            "#{a: 1}",
+        ];
+
+        let mut source = String::new();
+        let shown = render_code_without_syntax(lines, Some(&mut source)).unwrap();
+
+        assert_eq!(shown.as_str(), "#[test]\n#![allow]\n# literal\n#{a: 1}\n");
+        assert_eq!(
+            source.as_str(),
+            "#[test]\n#![allow]\nhidden\n\n# literal\n#{a: 1}\n"
+        );
+    }
 }
