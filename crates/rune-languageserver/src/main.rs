@@ -15,13 +15,19 @@
 //! <br>
 //!
 //! A language server for the Rune Language, an embeddable dynamic programming language for Rust.
-use anyhow::{anyhow, bail, Result};
+use because::Context as _;
 use rune::languageserver;
 use rune::Options;
 use std::env;
 use std::fs::File;
+use std::io::Write as _;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use tracing_subscriber::EnvFilter;
+
+mod error;
+
+use self::error::{Error, Message, Result};
 
 pub const VERSION: &str = include_str!(concat!(env!("OUT_DIR"), "/version.txt"));
 
@@ -42,17 +48,34 @@ fn setup_logging() -> Result<()> {
         _ = std::fs::create_dir_all(d);
     }
 
+    let log_file = File::options()
+        .append(true)
+        .create(true)
+        .open(&log_path)
+        .with_context(|| Message::OpeningLog { path: log_path })?;
+
     tracing_subscriber::fmt()
         .with_env_filter(env_filter)
-        .with_writer(File::options().append(true).create(true).open(log_path)?)
+        .with_writer(log_file)
         .try_init()
-        .map_err(|e| anyhow!("{e}"))?;
+        .context(Message::InitializingLogging)?;
 
     Ok(())
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            // There is nowhere left to report a failure to write this.
+            _ = writeln!(std::io::stderr(), "Error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<()> {
     setup_logging()?;
 
     let mut it = env::args();
@@ -69,19 +92,20 @@ async fn main() -> Result<()> {
                 // ignore
             }
             other => {
-                bail!("Unsupported option: {}", other);
+                return Err(Error::from(Message::UnsupportedOption(other.to_owned())));
             }
         }
     }
 
-    let context = rune_modules::default_context()?;
-    let options = Options::from_default_env()?;
+    let context = rune_modules::default_context().context(Message::SettingUpContext)?;
+    let options = Options::from_default_env().context(Message::ParsingOptions)?;
 
     let languageserver = languageserver::builder()
         .with_context(context)
         .with_options(options)
         .with_stdio()
-        .build()?;
+        .build()
+        .context(Message::BuildingServer)?;
 
     match languageserver.run().await {
         Ok(()) => {
