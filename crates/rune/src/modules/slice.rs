@@ -27,6 +27,7 @@ pub fn module() -> Result<Module, ContextError> {
     m.function_meta(Iter::next_back__meta)?;
     m.implement_trait::<Iter>(rune::item!(::std::iter::Iterator))?;
     m.implement_trait::<Iter>(rune::item!(::std::iter::DoubleEndedIterator))?;
+    m.implement_trait::<Iter>(rune::item!(::std::iter::ExactSizeIterator))?;
 
     Ok(m)
 }

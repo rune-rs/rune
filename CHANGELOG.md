@@ -318,6 +318,9 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Fixed
 
+- `len()` can be called on the iterator returned by the `iter` method of a vector
+  or slice, such as `[1, 2, 3].iter().len()`. It used to fail with a missing
+  instance function.
 - An `ItemBuf` can be deserialized with `serde` from what it serializes to, and
   with it `DebugInfo` and anything else holding one. `Component` is now
   represented like `ComponentRef`, such as `{"Str":"main"}`, instead of being

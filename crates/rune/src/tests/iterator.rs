@@ -198,3 +198,24 @@ fn deque_iter_is_not_consumed_by_its_size() {
 
     assert_eq!(values, [2, 2, 1, 1]);
 }
+
+/// Registering the `LEN` protocol alone does not give a script a `len` method,
+/// so without `ExactSizeIterator` on the slice iterator the call is a missing
+/// instance function.
+#[test]
+fn the_slice_iterator_knows_how_many_values_are_left() {
+    let values: Vec<i64> = rune! {
+        let it = [1, 2, 3].iter();
+        let a = it.len();
+        it.next();
+        let b = it.len();
+        it.next_back();
+        let c = it.len();
+        it.next();
+        let d = it.len();
+        it.next();
+        [a, b, c, d, it.len()]
+    };
+
+    assert_eq!(values, [3, 2, 1, 0, 0]);
+}
