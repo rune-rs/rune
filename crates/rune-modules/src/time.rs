@@ -999,9 +999,9 @@ impl Interval {
         self.inner.reset_immediately();
     }
 
-    /// Resets the interval to complete one period after the current time.
+    /// Resets the interval so that the next tick completes `after` from now.
     ///
-    /// This is equivalent to calling `reset_at(Instant::now() + period)`.
+    /// The ticks which follow are one period apart.
     ///
     /// # Examples
     ///
@@ -1011,38 +1011,36 @@ impl Interval {
     /// let interval = time::interval(Duration::from_millis(100));
     /// interval.tick().await;
     ///
-    /// time::sleep(Duration::from_millis(50)).await;
-    /// interval.reset();
+    /// interval.reset_after(Duration::from_millis(50));
     ///
     /// interval.tick().await;
     /// interval.tick().await;
     ///
-    /// println!("approximately 250ms have elapsed...");
+    /// println!("approximately 150ms have elapsed...");
     /// ```
     #[rune::function(instance, keep)]
     fn reset_after(&mut self, after: Duration) {
         self.inner.reset_after(after.inner);
     }
 
-    /// Resets the interval to complete one period after the current time.
+    /// Resets the interval so that the next tick completes at `deadline`.
     ///
-    /// This is equivalent to calling `reset_at(Instant::now() + period)`.
+    /// The ticks which follow are one period apart.
     ///
     /// # Examples
     ///
     /// ```rune,no_run
-    /// use time::Duration;
+    /// use time::{Duration, Instant};
     ///
     /// let interval = time::interval(Duration::from_millis(100));
     /// interval.tick().await;
     ///
-    /// time::sleep(Duration::from_millis(50)).await;
-    /// interval.reset();
+    /// interval.reset_at(Instant::now() + Duration::from_millis(50));
     ///
     /// interval.tick().await;
     /// interval.tick().await;
     ///
-    /// println!("approximately 250ms have elapsed...");
+    /// println!("approximately 150ms have elapsed...");
     /// ```
     #[rune::function(instance, keep)]
     fn reset_at(&mut self, deadline: Instant) {
