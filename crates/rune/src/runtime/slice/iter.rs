@@ -9,8 +9,10 @@ use crate::Any;
 /// ```rune
 /// let it = [1, 2, 3].iter();
 ///
+/// assert_eq!(it.len(), 3);
 /// assert_eq!(it.next(), Some(1));
 /// assert_eq!(it.next_back(), Some(3));
+/// assert_eq!(it.len(), 1);
 /// assert_eq!(it.next(), Some(2));
 /// assert_eq!(it.next(), None);
 /// ```
