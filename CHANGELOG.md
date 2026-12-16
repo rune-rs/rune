@@ -324,6 +324,10 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Fixed
 
+- The cause of a file which cannot be read is reported once. The `source` of
+  `FromPathError` returned the I/O or allocation error which its message already
+  prints, so `rune check` on a missing file printed it twice. It now returns that
+  error's own source; downcasting `source()` no longer yields the I/O error.
 - Lines such as `#[test]` and `#[bench]` are kept in documentation examples.
   Every line starting with `#` used to be hidden. Now only `# ` and a lone `#`
   hide a line, as in rustdoc, and `##` stands for a literal `#`.

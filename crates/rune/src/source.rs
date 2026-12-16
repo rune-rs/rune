@@ -72,9 +72,11 @@ enum FromPathErrorKind {
 impl core::error::Error for FromPathError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match &self.kind {
-            FromPathErrorKind::Alloc(error) => Some(error),
+            // `Display` already prints the wrapped error, so only its cause is
+            // returned, or a walk of the chain would repeat it.
+            FromPathErrorKind::Alloc(error) => error.source(),
             #[cfg(feature = "std")]
-            FromPathErrorKind::Io(error) => Some(error),
+            FromPathErrorKind::Io(error) => error.source(),
         }
     }
 }
