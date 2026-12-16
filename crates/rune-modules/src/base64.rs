@@ -78,6 +78,12 @@ fn encode(bytes: &[u8]) -> Result<String, VmError> {
 }
 
 /// Errors that can occur while decoding.
+///
+/// # Examples
+///
+/// ```rune
+/// assert!(base64::decode("not base64!").is_err());
+/// ```
 #[derive(Debug, rune::Any)]
 #[rune(item = ::base64)]
 #[allow(dead_code)]

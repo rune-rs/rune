@@ -34,11 +34,18 @@ use std::io;
 
 use rune::{ContextError, Module};
 
-/// Construct the `signal` module.
+/// Listen for signals sent to the process.
+///
+/// # Examples
+///
+/// ```rune,no_run
+/// signal::ctrl_c().await?;
+/// println!("Received ctrl-c event");
+/// ```
 ///
 /// # Tokio
 ///
-/// This function is implemented using [Tokio], and requires the Tokio runtime
+/// This module is implemented using [Tokio], and requires the Tokio runtime
 /// to be in scope.
 ///
 /// [Tokio]: https://tokio.rs
