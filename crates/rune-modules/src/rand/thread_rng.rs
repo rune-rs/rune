@@ -32,6 +32,14 @@ fn rng() -> ThreadRng {
 /// `ThreadRng::default()`. The handle cannot be passed between threads (is
 /// not `Send` or `Sync`).
 ///
+/// # Examples
+///
+/// ```rune
+/// let rng = rand::rng();
+/// let n = rng.random_range::<i64>(-10..10);
+/// assert!(n >= -10 && n < 10);
+/// ```
+///
 /// # Security
 ///
 /// Security must be considered relative to a threat model and validation
@@ -63,14 +71,10 @@ fn rng() -> ThreadRng {
 /// `ThreadRng` is not automatically reseeded on fork. It is recommended to
 /// explicitly call [`ThreadRng::reseed`] immediately after a fork, for example:
 ///
-/// ```ignore
-/// fn do_fork() {
-///     let pid = unsafe { libc::fork() };
-///     if pid == 0 {
-///         // Reseed ThreadRng in child processes:
-///         rand::rng().reseed();
-///     }
-/// }
+/// ```rune
+/// let rng = rand::rng();
+/// // In a freshly forked child process.
+/// rng.reseed()?;
 /// ```
 ///
 /// Methods on `ThreadRng` are not reentrant-safe and thus should not be called
@@ -88,6 +92,14 @@ impl ThreadRng {
     /// Immediately reseed the generator
     ///
     /// This discards any remaining random data in the cache.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// let rng = rand::rng();
+    /// rng.reseed()?;
+    /// assert!(rng.random_range::<u64>(0..10) < 10);
+    /// ```
     #[rune::function]
     pub(super) fn reseed(&mut self) -> Result<(), SysError> {
         Ok(self.inner.reseed()?)

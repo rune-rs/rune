@@ -37,6 +37,19 @@ macro_rules! seedable_rng {
         /// (in prior versions this was not required).
         ///
         /// [`rand`]: self
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        #[doc = concat!(" use rand::", stringify!($ty), ";")]
+        ///
+        /// let a = rand::SmallRng::seed_from_u64(1);
+        /// let b = rand::SmallRng::seed_from_u64(1);
+        ///
+        #[doc = concat!(" let a = ", stringify!($ty), "::from_rng(a);")]
+        #[doc = concat!(" let b = ", stringify!($ty), "::from_rng(b);")]
+        /// assert_eq!(a.random::<u64>(), b.random::<u64>());
+        /// ```
         #[rune::function(free, path = $ty::from_rng)]
         fn from_rng(rng: Value) -> Result<$ty, VmError> {
             match rng.type_hash() {
@@ -82,6 +95,19 @@ macro_rules! seedable_rng {
         /// Create a new PRNG seeded from a potentially fallible `Rng`.
         ///
         /// See [`from_rng`][$ty::from_rng] docs for more information.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        #[doc = concat!(" use rand::", stringify!($ty), ";")]
+        ///
+        /// let a = rand::SmallRng::seed_from_u64(1);
+        /// let b = rand::SmallRng::seed_from_u64(1);
+        ///
+        #[doc = concat!(" let a = ", stringify!($ty), "::try_from_rng(a)?;")]
+        #[doc = concat!(" let b = ", stringify!($ty), "::try_from_rng(b)?;")]
+        /// assert_eq!(a.random::<u64>(), b.random::<u64>());
+        /// ```
         #[rune::function(free, path = $ty::try_from_rng)]
         fn try_from_rng(rng: Value) -> Result<Result<$ty, TryFromRngError>, VmError> {
             match rng.type_hash() {
@@ -137,6 +163,15 @@ macro_rules! seedable_rng {
         ///
         /// [`SysRng`]: https://docs.rs/rand/latest/rand/rngs/struct.SysRng.html
         /// [`try_from_rng`]: StdRng::try_from_rng
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        #[doc = concat!(" use rand::", stringify!($ty), ";")]
+        ///
+        #[doc = concat!(" let rng = ", stringify!($ty), "::from_sys_rng();")]
+        /// assert!(rng.random_range::<u64>(0..10) < 10);
+        /// ```
         #[rune::function(free, path = $ty::from_sys_rng)]
         #[cfg(feature = "sys_rng")]
         fn from_sys_rng() -> Result<$ty, VmError> {
@@ -149,6 +184,15 @@ macro_rules! seedable_rng {
         /// unwrapping potential [`SysRng`] errors.
         ///
         /// [`SysRng`]: https://docs.rs/rand/latest/rand/rngs/struct.SysRng.html
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        #[doc = concat!(" use rand::", stringify!($ty), ";")]
+        ///
+        #[doc = concat!(" let rng = ", stringify!($ty), "::try_from_sys_rng()?;")]
+        /// assert!(rng.random_range::<u64>(0..10) < 10);
+        /// ```
         #[rune::function(free, path = $ty::try_from_sys_rng)]
         #[cfg(feature = "sys_rng")]
         fn try_from_sys_rng() -> Result<$ty, SysError> {
@@ -183,6 +227,18 @@ macro_rules! seedable_rng {
         /// seed"). This is assuming only a small number of values must be rejected.
         ///
         /// [`seed_from_u64`]: SmallRng::seed_from_u64
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        #[doc = concat!(" use rand::", stringify!($ty), ";")]
+        ///
+        /// let seed = (0..32).iter().collect::<Vec>();
+        ///
+        #[doc = concat!(" let a = ", stringify!($ty), "::from_seed(seed);")]
+        #[doc = concat!(" let b = ", stringify!($ty), "::from_seed(seed);")]
+        /// assert_eq!(a.random::<u64>(), b.random::<u64>());
+        /// ```
         #[rune::function(free, path = $ty::from_seed)]
         fn from_seed(seed: [u8; 32]) -> $ty {
             $ty {
@@ -204,6 +260,16 @@ macro_rules! seedable_rng {
         /// this function, but the default implementation should be good enough for
         /// all purposes. *Changing* the implementation of this function should be
         /// considered a value-breaking change.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        #[doc = concat!(" use rand::", stringify!($ty), ";")]
+        ///
+        #[doc = concat!(" let a = ", stringify!($ty), "::seed_from_u64(42);")]
+        #[doc = concat!(" let b = ", stringify!($ty), "::seed_from_u64(42);")]
+        /// assert_eq!(a.random::<u64>(), b.random::<u64>());
+        /// ```
         #[rune::function(free, path = $ty::seed_from_u64)]
         fn seed_from_u64(state: u64) -> $ty {
             $ty {

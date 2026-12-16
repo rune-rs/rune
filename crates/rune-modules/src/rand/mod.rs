@@ -63,6 +63,16 @@ use self::thread_rng::{rng, ThreadRng};
 use rune::{ContextError, Module};
 
 /// Construct the `rand` module.
+///
+/// # Examples
+///
+/// ```rune
+/// use rand::SmallRng;
+///
+/// let rng = SmallRng::seed_from_u64(42);
+/// let roll = rng.random_range::<u64>(1..=6);
+/// assert!(roll >= 1 && roll <= 6);
+/// ```
 #[rune::module(::rand)]
 pub fn module(_stdio: bool) -> Result<Module, ContextError> {
     #[allow(unused_mut)]
