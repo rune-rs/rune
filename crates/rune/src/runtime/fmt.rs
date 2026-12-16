@@ -8,6 +8,14 @@ use crate::Any;
 ///
 /// This is used as a receiver to functions implementing the `DEBUG_FMT`
 /// and `DISPLAY_FMT` protocols.
+///
+/// # Examples
+///
+/// ```rune
+/// // Formatting a value writes it to a formatter.
+/// let string = format!("{} {:?}", 42, "Hello");
+/// assert_eq!(string, "42 \"Hello\"");
+/// ```
 #[derive(Any)]
 #[rune(crate, item = ::std::fmt)]
 pub struct Formatter {

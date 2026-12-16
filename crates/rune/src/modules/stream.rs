@@ -5,6 +5,18 @@ use crate::runtime::Stream;
 use crate::{ContextError, Module};
 
 /// Asynchronous streams.
+///
+/// # Examples
+///
+/// ```rune
+/// let f = async |n| {
+///     yield n;
+/// };
+///
+/// let stream = f(10);
+/// assert_eq!(stream.next().await, Some(10));
+/// assert_eq!(stream.next().await, None);
+/// ```
 #[rune::module(::std::stream)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;

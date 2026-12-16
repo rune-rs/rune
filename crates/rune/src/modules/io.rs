@@ -35,10 +35,19 @@ pub fn module(
         /// Their definitions can be omitted from the built-in standard library, and
         /// can then easily be defined by third party modules allowing for printing
         /// to be hooked up to whatever system you want.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// let who = "World";
+        /// println!("Hello {}!", who);
+        /// ```
     })?;
 
     #[cfg(feature = "std")]
-    m.ty::<io::Error>()?;
+    m.ty::<io::Error>()?.docs(docstring! {
+        /// Error raised by an I/O operation.
+    })?;
     #[cfg(feature = "std")]
     m.function_meta(io_error_display_fmt)?;
     #[cfg(feature = "std")]

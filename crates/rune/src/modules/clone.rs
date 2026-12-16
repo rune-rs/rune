@@ -10,6 +10,18 @@ use crate::{docstring, ContextError, Module};
 ///
 /// By default all values in rune are structurally shared, so in order to get a
 /// unique instance of it you must clone it.
+///
+/// # Examples
+///
+/// ```rune
+/// let a = [1, 2];
+/// let b = a.clone();
+///
+/// b.push(3);
+///
+/// assert_eq!(a, [1, 2]);
+/// assert_eq!(b, [1, 2, 3]);
+/// ```
 #[rune::module(::std::clone)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;

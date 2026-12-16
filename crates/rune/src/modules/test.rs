@@ -8,6 +8,16 @@ use crate::runtime::Function;
 use crate::{docstring, Any, ContextError, Module};
 
 /// Testing and benchmarking.
+///
+/// # Examples
+///
+/// ```rune
+/// let value = 42;
+///
+/// assert!(value > 0);
+/// assert_eq!(value, 42);
+/// assert_ne!(value, 10);
+/// ```
 #[rune::module(::std::test)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?.with_unique("std::test");
@@ -20,6 +30,17 @@ pub fn module() -> Result<Module, ContextError> {
         /// A type to perform benchmarks.
         ///
         /// This is the type of the argument to any function which is annotated with `#[bench]`
+        ///
+        /// # Examples
+        ///
+        /// ```rune,no_run
+        /// mod benches {
+        ///     #[bench]
+        ///     fn addition(b) {
+        ///         b.iter(|| 1 + 2);
+        ///     }
+        /// }
+        /// ```
     })?;
 
     m.function_meta(Bencher::iter)?;
@@ -40,6 +61,18 @@ impl Bencher {
     }
 
     /// Run a benchmark using the given closure.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// mod benches {
+    ///     #[bench]
+    ///     fn addition(b) {
+    ///         let values = [1, 2, 3];
+    ///         b.iter(|| values.iter().sum::<i64>());
+    ///     }
+    /// }
+    /// ```
     #[rune::function]
     fn iter(&mut self, f: Function) -> alloc::Result<()> {
         self.fns.try_push(f)

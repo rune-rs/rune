@@ -9,7 +9,7 @@ use crate::alloc::prelude::*;
 use crate::compile;
 use crate::macros::{FormatArgs, MacroContext, TokenStream};
 use crate::runtime::{EnvProtocolCaller, Format, Formatter, VmError};
-use crate::{ContextError, Module};
+use crate::{docstring, ContextError, Module};
 
 /// Formatting text.
 ///
@@ -27,7 +27,9 @@ pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?.with_unique("std::fmt");
 
     m.ty::<Formatter>()?;
-    m.ty::<fmt::Error>()?;
+    m.ty::<fmt::Error>()?.docs(docstring! {
+        /// Error raised when writing to a [`Formatter`] fails.
+    })?;
     m.function_meta(fmt_error_display_fmt)?;
     m.macro_meta(format)?;
 

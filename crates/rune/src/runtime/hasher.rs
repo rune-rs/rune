@@ -6,6 +6,15 @@ use crate as rune;
 use crate::Any;
 
 /// The default hasher used in Rune.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::ops::hash;
+///
+/// // Equal values feed the hasher the same data.
+/// assert_eq!(hash([1, 2]), hash([1, 2]));
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::hash)]
 pub struct Hasher {
