@@ -604,6 +604,60 @@ impl Context {
         self.crates.iter().map(|s| s.as_ref())
     }
 
+    /// Iterate over the items in the context a script can name which have no
+    /// documentation.
+    ///
+    /// Protocol, field and index functions, functions a trait provides,
+    /// deprecated items, re-exports, and the root and `::std` modules are
+    /// left out, since their documentation lives elsewhere or nowhere.
+    ///
+    /// This only exists so that tests, including those of crates providing
+    /// modules, can check that what they install is documented.
+    #[doc(hidden)]
+    #[cfg(feature = "doc")]
+    pub fn iter_undocumented(&self) -> impl Iterator<Item = &Item> + '_ {
+        self.meta.iter().filter_map(|meta| {
+            let item = meta.item.as_deref()?;
+
+            if meta.deprecated.is_some() || meta.docs.lines().iter().any(|l| !l.trim().is_empty()) {
+                return None;
+            }
+
+            match &meta.kind {
+                meta::Kind::Alias(..) | meta::Kind::Import(..) => return None,
+                meta::Kind::Function {
+                    associated,
+                    trait_hash,
+                    ..
+                } => {
+                    if trait_hash.is_some()
+                        || matches!(
+                            associated,
+                            Some(
+                                meta::AssociatedKind::Protocol(..)
+                                    | meta::AssociatedKind::FieldFn(..)
+                                    | meta::AssociatedKind::IndexFn(..)
+                            )
+                        )
+                    {
+                        return None;
+                    }
+                }
+                meta::Kind::Module => {
+                    let mut it = item.iter();
+
+                    match (it.next(), it.next()) {
+                        (None, _) | (Some(ComponentRef::Crate("std")), None) => return None,
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+
+            Some(item)
+        })
+    }
+
     /// Check if context contains the given crate.
     pub(crate) fn contains_crate(&self, name: &str) -> bool {
         self.crates.contains(name)

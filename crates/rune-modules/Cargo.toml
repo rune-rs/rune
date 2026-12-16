@@ -66,6 +66,7 @@ features = [
 ]
 
 [dev-dependencies]
+rune = { path = "../rune", features = ["doc"] }
 tokio = { version = "1.28.1", features = ["macros", "rt"] }
 
 [package.metadata.docs.rs]
