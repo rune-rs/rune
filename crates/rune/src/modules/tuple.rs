@@ -46,6 +46,15 @@ pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
     m.ty::<OwnedTuple>()?.docs(docstring! {
         /// The tuple type.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// let tuple = (1, "two");
+        ///
+        /// assert!(tuple is Tuple);
+        /// assert_eq!(tuple.len(), 2);
+        /// ```
     })?;
     m.function_meta(len)?;
     m.function_meta(is_empty)?;
