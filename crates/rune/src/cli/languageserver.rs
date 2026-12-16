@@ -1,5 +1,6 @@
-use anyhow::Result;
+use because::Context as _;
 
+use crate::cli::error::{Message, Result};
 use crate::languageserver;
 use crate::{Context, Options};
 
@@ -10,8 +11,9 @@ pub(super) async fn run(context: Context) -> Result<()> {
         .with_context(context)
         .with_options(options)
         .with_stdio()
-        .build()?;
+        .build()
+        .context(Message::BuildingLanguageServer)?;
 
-    ls.run().await?;
+    ls.run().await.context(Message::RunningLanguageServer)?;
     Ok(())
 }

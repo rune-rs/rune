@@ -1,11 +1,12 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+use because::Context as _;
+
 use crate::doc::Artifacts;
 
-use anyhow::{Context, Result};
-
 use crate::alloc::prelude::*;
+use crate::cli::error::{Message, Result};
 use crate::cli::naming::Naming;
 use crate::cli::{AssetKind, CommandBase, Config, Entry, EntryPoint, ExitCode, Io, SharedFlags};
 use crate::compile::FileSourceLoader;
@@ -107,7 +108,7 @@ where
 
         let source = match Source::from_path(e.path()) {
             Ok(source) => source,
-            Err(error) => return Err(error).context(e.path().display().try_to_string()?),
+            Err(error) => return Err(error).context(Message::ReadingFile(e.path().to_path_buf())),
         };
 
         sources.insert(source)?;
@@ -139,10 +140,11 @@ where
 
     let mut artifacts = Artifacts::new();
 
-    crate::doc::build("root", &mut artifacts, Some(&context), &visitors)?;
+    crate::doc::build("root", &mut artifacts, Some(&context), &visitors)
+        .context(Message::BuildingDocumentation)?;
 
     for asset in artifacts.assets() {
-        asset.build(&root)?;
+        asset.build(&root).context(Message::BuildingAsset)?;
     }
 
     if flags.open {
