@@ -6,6 +6,7 @@ use crate::alloc::{self, Box, String};
 use crate::ast::{Span, Spanned};
 use crate::compile::HasSpan;
 use crate::source;
+use crate::support;
 use crate::workspace::glob;
 use crate::SourceId;
 
@@ -35,12 +36,12 @@ impl WorkspaceError {
     pub fn msg<S, M>(spanned: S, message: M) -> Self
     where
         S: Spanned,
-        M: fmt::Display + fmt::Debug + Send + Sync + 'static,
+        M: fmt::Display,
     {
         Self::new(
             spanned,
             WorkspaceErrorKind::Custom {
-                error: anyhow::Error::msg(message),
+                error: support::Error::msg(message),
             },
         )
     }
@@ -96,7 +97,7 @@ where
 #[non_exhaustive]
 pub(crate) enum WorkspaceErrorKind {
     Custom {
-        error: anyhow::Error,
+        error: support::Error,
     },
     GlobError {
         path: Box<Path>,
@@ -216,13 +217,6 @@ impl fmt::Display for WorkspaceErrorKind {
                 path = path.display()
             ),
         }
-    }
-}
-
-impl From<anyhow::Error> for WorkspaceErrorKind {
-    #[inline]
-    fn from(error: anyhow::Error) -> Self {
-        WorkspaceErrorKind::Custom { error }
     }
 }
 

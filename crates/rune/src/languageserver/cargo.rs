@@ -18,10 +18,12 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use because::Context as _;
 use relative_path::RelativePath;
 
+use crate::alloc::prelude::*;
 use crate::alloc::Vec;
+use crate::languageserver::error::{Message, Result};
 use crate::workspace::glob::Glob;
 
 /// The name of a cargo manifest.
@@ -87,7 +89,7 @@ fn run(manifest: &Path, extra: &[&str]) -> Result<rust_alloc::vec::Vec<u8>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("spawning cargo")?;
+        .context(Message::SpawningCargo)?;
 
     // The pipes are drained while waiting, since a child which fills one
     // waits for it to be read and would otherwise never exit.
@@ -104,7 +106,7 @@ fn run(manifest: &Path, extra: &[&str]) -> Result<rust_alloc::vec::Vec<u8>> {
         if started.elapsed() >= TIMEOUT {
             _ = child.kill();
             _ = child.wait();
-            bail!("timed out after {}s", TIMEOUT.as_secs());
+            return Err(Message::CargoTimedOut(TIMEOUT.as_secs()).into());
         }
 
         thread::sleep(Duration::from_millis(10));
@@ -114,8 +116,8 @@ fn run(manifest: &Path, extra: &[&str]) -> Result<rust_alloc::vec::Vec<u8>> {
     let stderr = join(stderr)?;
 
     if !status.success() {
-        let stderr = std::string::String::from_utf8_lossy(&stderr);
-        bail!("{status}: {}", stderr.trim());
+        let stderr = std::string::String::from_utf8_lossy(&stderr).try_to_owned()?;
+        return Err(Message::CargoFailed { status, stderr }.into());
     }
 
     Ok(stdout)
@@ -141,7 +143,7 @@ fn join(drain: Option<Drain>) -> Result<rust_alloc::vec::Vec<u8>> {
 
     match drain.join() {
         Ok(output) => Ok(output?),
-        Err(..) => Err(anyhow!("reading the output of cargo failed")),
+        Err(..) => Err(Message::ReadingCargoOutput.into()),
     }
 }
 
@@ -155,10 +157,10 @@ pub(super) fn declarations(
     warnings: &mut Vec<crate::alloc::String>,
 ) -> Result<Vec<PathBuf>> {
     let metadata: serde_json::Value =
-        serde_json::from_slice(metadata).context("parsing the output of cargo metadata")?;
+        serde_json::from_slice(metadata).context(Message::ParsingCargoMetadata)?;
 
     let Some(packages) = metadata.get("packages").and_then(|p| p.as_array()) else {
-        bail!("the output of cargo metadata has no packages");
+        return Err(Message::NoCargoPackages.into());
     };
 
     let mut output = Vec::new();

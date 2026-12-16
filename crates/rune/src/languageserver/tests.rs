@@ -1121,7 +1121,7 @@ fn a_formatting_error_says_where_it_is() {
         .as_str()
         .unwrap_or_else(|| panic!("{m}"));
 
-    assert!(message.contains(": 2:"), "{message}");
+    assert!(message.contains("formatting at 2:"), "{message}");
 }
 
 /// Formatting a selection replaces what was selected and leaves it where it
@@ -1384,7 +1384,7 @@ fn what_no_cargo_crate_declares_is_reported() {
 #[test]
 fn a_failing_cargo_is_a_warning() {
     let mut s = cargo_session(rust_alloc::boxed::Box::new(|_: &std::path::Path| {
-        Err(anyhow::anyhow!("no cargo here"))
+        Err(std::io::Error::other("no cargo here").into())
     }));
 
     s.open(CARGO_SCRIPT, "pub fn main() {\n    1\n}\n");

@@ -35,6 +35,5 @@ enum Source {
     ParseOption(ParseOptionError),
     #[source(display)]
     Logging(Box<dyn std::error::Error + Send + Sync>),
-    #[source(display)]
-    Rune(rune::support::Error),
+    LanguageServer(rune::languageserver::Error),
 }

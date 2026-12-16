@@ -105,8 +105,6 @@ async fn run() -> Result<()> {
         .with_options(options)
         .with_stdio()
         .build()
-        // The language server module still reports errors through anyhow.
-        .map_err(|error| rune::support::Error::msg(format_args!("{error:#}")))
         .context(Message::BuildingServer)?;
 
     match languageserver.run().await {

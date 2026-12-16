@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result};
+use because::Context as _;
 use lsp::Uri;
 use ropey::{Rope, RopeSlice};
 use tokio::sync::Notify;
@@ -22,6 +22,7 @@ use crate::doc::VisitorData;
 use crate::item::ComponentRef;
 use crate::languageserver::cargo::{self, Metadata};
 use crate::languageserver::connection::Outbound;
+use crate::languageserver::error::{Message, Result};
 use crate::languageserver::Language;
 use crate::workspace::{self, WorkspaceError, MANIFEST_FILE};
 use crate::{self as rune, Diagnostics};
@@ -200,7 +201,7 @@ impl StateEncoding {
             let character = usize::try_from(pos.character)?;
 
             let start = rope.try_line_to_char(line)?;
-            let slice = rope.get_line(line).context("Line is out of bounds")?;
+            let slice = rope.get_line(line).context(Message::LineOutOfBounds)?;
             let character = character.min(line_extent(slice, |s| s.len_utf16_cu()));
 
             // The line has to be measured in the units the character is
@@ -217,7 +218,7 @@ impl StateEncoding {
             let character = usize::try_from(pos.character)?;
 
             let start = rope.try_line_to_byte(line)?;
-            let slice = rope.get_line(line).context("Line is out of bounds")?;
+            let slice = rope.get_line(line).context(Message::LineOutOfBounds)?;
             let character = character.min(line_extent(slice, |s| s.len_bytes()));
 
             // A character is a byte here, not a character.
@@ -704,8 +705,11 @@ impl<'a> State<'a> {
                 Err(error) => {
                     tracing::error!("error loading workspace: {error}");
 
-                    for _error in error.chain().skip(1) {
+                    let mut source = core::error::Error::source(&error);
+
+                    while let Some(_error) = source {
                         tracing::error!("caused by: {_error}");
+                        source = _error.source();
                     }
                 }
                 Ok(script_builds) => {
@@ -816,7 +820,7 @@ impl<'a> State<'a> {
         manifest_build: &mut Build,
         diagnostics: &mut workspace::Diagnostics,
         workspace: &Workspace,
-    ) -> Result<Vec<Build>, anyhow::Error> {
+    ) -> Result<Vec<Build>> {
         tracing::info!(url = ?url.try_to_string(), "building workspace");
 
         let source = match workspace.sources.get(url) {
@@ -824,7 +828,7 @@ impl<'a> State<'a> {
             None => match std::fs::read_to_string(path) {
                 Ok(source) => String::try_from(source)?,
                 Err(error) => {
-                    return Err(error).context(url.try_to_string()?);
+                    return Err(error).context(Message::Reading(url.try_to_string()?));
                 }
             },
         };
@@ -853,7 +857,10 @@ impl<'a> State<'a> {
                 Some(source) => source.chunks().try_collect::<String>()?,
                 None => match std::fs::read_to_string(&p.found.path) {
                     Ok(string) => String::try_from(string)?,
-                    Err(err) => return Err(err).context(p.found.path.display().try_to_string()?),
+                    Err(err) => {
+                        let path = p.found.path.display().try_to_string()?;
+                        return Err(err).context(Message::Reading(path));
+                    }
                 },
             };
 
@@ -1372,7 +1379,7 @@ fn layout(source: &str, declaration: bool, options: &Options) -> Result<String> 
                 .next()
                 .map_or(0, |l| l.chars().count())
                 .saturating_add(1);
-            Err(anyhow::anyhow!("{line}:{column}: {error}"))
+            Err(error).context(Message::Formatting { line, column })
         }
     }
 }
@@ -1696,9 +1703,9 @@ impl<'a> ScriptSourceLoader<'a> {
         b.push("mod.rn");
 
         let a_url = crate::languageserver::url::from_file_path(&a)
-            .map_err(|error| crate::compile::Error::msg(span, error))?;
+            .map_err(|error| crate::compile::Error::msg(span, format_args!("{error:#}")))?;
         let b_url = crate::languageserver::url::from_file_path(&b)
-            .map_err(|error| crate::compile::Error::msg(span, error))?;
+            .map_err(|error| crate::compile::Error::msg(span, format_args!("{error:#}")))?;
 
         Ok(Some([(a_url, a), (b_url, b)]))
     }
