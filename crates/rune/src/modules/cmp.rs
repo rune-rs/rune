@@ -11,6 +11,15 @@ use crate::{docstring, hash_in};
 use crate::{ContextError, Hash, Module, VmError};
 
 /// Comparison and ordering.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::cmp::{max, min};
+///
+/// assert_eq!(min(1, 2), 1);
+/// assert_eq!(max(1, 2), 2);
+/// ```
 #[rune::module(::std::cmp)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
@@ -42,21 +51,21 @@ pub fn module() -> Result<Module, ContextError> {
             .make_empty()?
             .constructor(|| Ordering::Less)?
             .docs(docstring! {
-                /// "An ordering where a compared value is less than another.
+                /// An ordering where a compared value is less than another.
             })?;
 
         ty.variant_mut(1)?
             .make_empty()?
             .constructor(|| Ordering::Equal)?
             .docs(docstring! {
-                /// "An ordering where a compared value is equal to another.
+                /// An ordering where a compared value is equal to another.
             })?;
 
         ty.variant_mut(2)?
             .make_empty()?
             .constructor(|| Ordering::Greater)?
             .docs(docstring! {
-                /// "An ordering where a compared value is greater than another.
+                /// An ordering where a compared value is greater than another.
             })?;
 
         m.function_meta(ordering_is_variant__meta)?;
@@ -593,6 +602,15 @@ pub fn module() -> Result<Module, ContextError> {
         ///
         /// Then you must define an implementation for `CMP`. You may find it
         /// useful to use `CMP` on your type's fields.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// use std::cmp::Ordering;
+        ///
+        /// assert_eq!(1.cmp(2), Ordering::Less);
+        /// assert_eq!("b".cmp("a"), Ordering::Greater);
+        /// ```
     })?;
 
     t.handler(|cx| {

@@ -330,7 +330,7 @@ where
     }
 }
 
-double_ended_range_iter!(Range, RangeIter<T>, {
+double_ended_range_iter!(Range, #[doc = " An iterator over a `start..end` range."] RangeIter<T>, {
     #[rune::function(instance, keep, protocol = SIZE_HINT)]
     #[inline]
     pub(crate) fn size_hint(&self) -> (usize, Option<usize>) {

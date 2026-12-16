@@ -10,15 +10,41 @@ use crate::runtime::{
     ControlFlow, EnvProtocolCaller, Formatter, Function, Hasher, Panic, Protocol, Value, VmError,
 };
 use crate::Any;
-use crate::{hash_in, ContextError, Hash, Module};
+use crate::{docstring, hash_in, ContextError, Hash, Module};
 
 /// The [`Option`] type.
 ///
 /// This module deals with the fundamental [`Option`] type in rune.
+///
+/// # Examples
+///
+/// ```rune
+/// let value = [1, 2].get(0);
+/// assert_eq!(value, Some(1));
+/// ```
 #[rune::module(::std::option)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
-    let mut option = m.ty::<Option<Value>>()?.make_enum(&["Some", "None"])?;
+    let mut option = m
+        .ty::<Option<Value>>()?
+        .docs(docstring! {
+            /// An optional value, which is either `Some` value or `None`.
+            ///
+            /// # Examples
+            ///
+            /// ```rune
+            /// fn describe(value) {
+            ///     match value {
+            ///         Some(n) => format!("got {n}"),
+            ///         None => "nothing",
+            ///     }
+            /// }
+            ///
+            /// assert_eq!(describe(Some(1)), "got 1");
+            /// assert_eq!(describe(None), "nothing");
+            /// ```
+        })?
+        .make_enum(&["Some", "None"])?;
 
     option
         .variant_mut(0)?
@@ -673,6 +699,15 @@ pub(crate) fn option_try(this: &Option<Value>) -> Result<ControlFlow, VmError> {
 /// The iterator holds the value it hands out, and a script can nest one inside
 /// another - `a = Some(a).iter()` in a loop - so it hands it over rather than
 /// being dropped in place.
+///
+/// # Examples
+///
+/// ```rune
+/// let it = Some(1).iter();
+///
+/// assert_eq!(it.next(), Some(1));
+/// assert_eq!(it.next(), None);
+/// ```
 #[derive(Any, Clone)]
 #[rune(item = ::std::option)]
 pub(crate) struct Iter {

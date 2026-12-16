@@ -22,6 +22,9 @@ use super::{
 /// let c = ControlFlow::Continue(42);
 /// assert_eq!(c.0, 42);
 /// assert_eq!(c, ControlFlow::Continue(42));
+///
+/// let b = ControlFlow::Break("stop");
+/// assert_eq!(b.0, "stop");
 /// ```
 #[derive(Debug, Clone, TryClone, Any)]
 #[try_clone(crate)]
