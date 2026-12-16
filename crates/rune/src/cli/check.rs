@@ -2,8 +2,9 @@ use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use because::Context as _;
 
+use crate::cli::error::{Message, Result};
 use crate::cli::{visitor, AssetKind, CommandBase, Config, Entry, ExitCode, Io, SharedFlags};
 use crate::compile::FileSourceLoader;
 use crate::{Diagnostics, Options, Source, Sources};
@@ -64,7 +65,7 @@ pub(super) fn run(
     let context = shared.context(entry, c, None)?;
 
     let source =
-        Source::from_path(path).with_context(|| format!("reading file: {}", path.display()))?;
+        Source::from_path(path).with_context(|| Message::ReadingFile(path.to_path_buf()))?;
 
     let mut sources = Sources::new();
 

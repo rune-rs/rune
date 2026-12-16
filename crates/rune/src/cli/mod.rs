@@ -10,6 +10,7 @@ mod ace;
 mod benches;
 mod check;
 mod doc;
+mod error;
 mod format;
 mod languageserver;
 mod loader;
@@ -19,6 +20,7 @@ mod run;
 mod tests;
 mod visitor;
 
+use std::error::Error as _;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, IsTerminal, Write};
@@ -28,19 +30,22 @@ use rust_alloc::string::String;
 use rust_alloc::vec::Vec;
 
 use crate as rune;
+use because::Context as _;
+
 use crate::alloc;
 use crate::alloc::prelude::*;
 use crate::workspace::{self, FoundKind, WorkspaceFilter};
 
-use anyhow::{bail, Context as _, Error, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use tracing_subscriber::filter::EnvFilter;
+use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::compile::ParseOptionError;
 use crate::modules::capture_io::CaptureIo;
 use crate::termcolor::{ColorChoice, StandardStream};
 use crate::{Context, ContextError, Hash, ItemBuf, Options, Source, Sources};
 
+use self::error::{Error, Message, Result};
 use self::out::{Color, Io, Stream};
 
 /// Default about splash.
@@ -57,7 +62,8 @@ pub struct ContextOptions<'a> {
 }
 
 /// Type used to build a context.
-pub type ContextBuilder = dyn FnMut(ContextOptions<'_>) -> Result<Context, ContextError>;
+pub type ContextBuilder =
+    dyn FnMut(ContextOptions<'_>) -> core::result::Result<Context, ContextError>;
 
 /// A rune-based entrypoint used for custom applications.
 ///
@@ -261,15 +267,17 @@ fn setup_languageserver_logging() -> Result<()> {
             .with_env_filter(env_filter)
             .with_writer(file)
             .with_ansi(false)
+            .finish()
             .try_init()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            .context(Message::InitializingLogging)?;
     } else {
         tracing_subscriber::fmt()
             .with_env_filter(env_filter)
             .with_writer(io::stderr)
             .with_ansi(false)
+            .finish()
             .try_init()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            .context(Message::InitializingLogging)?;
     }
 
     Ok(())
@@ -585,7 +593,9 @@ impl Inputs {
         if let Some(filter) = cmd.find_bins(c.all_targets) {
             c.filtered |= !matches!(filter, WorkspaceFilter::All);
 
-            for p in self.manifest.find_by_kind(filter, FoundKind::Binary)? {
+            let found = self.manifest.find_by_kind(filter, FoundKind::Binary);
+
+            for p in found.context(Message::FindingEntryPoints)? {
                 build_paths.try_push(BuildPath::Package(p))?;
             }
         }
@@ -593,7 +603,9 @@ impl Inputs {
         if let Some(filter) = cmd.find_libs(c.all_targets) {
             c.filtered |= !matches!(filter, WorkspaceFilter::All);
 
-            for p in self.manifest.find_by_kind(filter, FoundKind::Library)? {
+            let found = self.manifest.find_by_kind(filter, FoundKind::Library);
+
+            for p in found.context(Message::FindingEntryPoints)? {
                 build_paths.try_push(BuildPath::Package(p))?;
             }
         }
@@ -601,7 +613,9 @@ impl Inputs {
         if let Some(filter) = cmd.find_tests(c.all_targets) {
             c.filtered |= !matches!(filter, WorkspaceFilter::All);
 
-            for p in self.manifest.find_by_kind(filter, FoundKind::Test)? {
+            let found = self.manifest.find_by_kind(filter, FoundKind::Test);
+
+            for p in found.context(Message::FindingEntryPoints)? {
                 build_paths.try_push(BuildPath::Package(p))?;
             }
         }
@@ -609,7 +623,9 @@ impl Inputs {
         if let Some(filter) = cmd.find_examples(c.all_targets) {
             c.filtered |= !matches!(filter, WorkspaceFilter::All);
 
-            for p in self.manifest.find_by_kind(filter, FoundKind::Example)? {
+            let found = self.manifest.find_by_kind(filter, FoundKind::Example);
+
+            for p in found.context(Message::FindingEntryPoints)? {
                 build_paths.try_push(BuildPath::Package(p))?;
             }
         }
@@ -617,7 +633,9 @@ impl Inputs {
         if let Some(filter) = cmd.find_benches(c.all_targets) {
             c.filtered |= !matches!(filter, WorkspaceFilter::All);
 
-            for p in self.manifest.find_by_kind(filter, FoundKind::Bench)? {
+            let found = self.manifest.find_by_kind(filter, FoundKind::Bench);
+
+            for p in found.context(Message::FindingEntryPoints)? {
                 build_paths.try_push(BuildPath::Package(p))?;
             }
         }
@@ -646,11 +664,10 @@ impl SharedFlags {
             test: c.test,
         };
 
-        let mut context =
-            entry
-                .context
-                .as_mut()
-                .context("Context builder not configured with Entry::context")?(opts)?;
+        let mut context = entry
+            .context
+            .as_mut()
+            .context(Message::MissingContextBuilder)?(opts)?;
 
         if let Some(capture) = capture {
             context.install(crate::modules::capture_io::module(capture)?)?;
@@ -802,8 +819,11 @@ where
 {
     writeln!(o, "Error: {error}")?;
 
-    for error in error.chain().skip(1) {
+    let mut source = error.source();
+
+    while let Some(error) = source {
         writeln!(o, "Caused by: {error}")?;
+        source = error.source();
     }
 
     Ok(())
@@ -858,11 +878,7 @@ fn populate_config(
         }
 
         let special = SPECIAL_FILES.join(", ");
-
-        bail!(
-            "Could not find `{}` in this or parent directories nor any of the special files: {special}",
-            workspace::MANIFEST_FILE
-        )
+        return Err(Error::from(Message::MissingEntrypoint { special }));
     };
 
     // When building or running a workspace we need to be more verbose so that
@@ -1140,7 +1156,10 @@ where
             }
 
             for item in &args.item {
-                let item: ItemBuf = item.parse()?;
+                let item: ItemBuf = item
+                    .parse()
+                    .map_err(error::Source::Item)
+                    .context(Message::ParsingItem)?;
                 let hash = Hash::type_hash(&item);
                 writeln!(io.stdout, "{item} => {hash}")?;
             }
@@ -1153,8 +1172,8 @@ where
 /// Insert the declaration sources at `paths` into `sources`.
 fn insert_declarations(sources: &mut Sources, paths: &[PathBuf]) -> Result<()> {
     for path in paths {
-        let source = Source::from_path(path)
-            .with_context(|| format!("reading declaration source: {}", path.display()))?;
+        let source =
+            Source::from_path(path).with_context(|| Message::ReadingDeclaration(path.clone()))?;
         sources.insert(source)?;
     }
 

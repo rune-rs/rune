@@ -2,8 +2,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use anyhow::{anyhow, Result};
-
+use crate::cli::error::{Error, Message, Result};
 use crate::cli::{AssetKind, CommandBase, Config, ExitCode, Io, SharedFlags};
 use crate::runtime::{Globals, UnitStorage, VmError, VmExecution, VmOutcome};
 use crate::sync::Arc;
@@ -277,7 +276,7 @@ pub(super) async fn run(
             Ok(value) => Ok(value),
             Err(TraceError::Io(io)) => return Err(io.into()),
             Err(TraceError::VmError(vm)) => Err(vm),
-            Err(TraceError::Limited) => return Err(anyhow!("Trace limit reached")),
+            Err(TraceError::Limited) => return Err(Error::from(Message::TraceLimit)),
         }
     } else {
         execution.resume().await.and_then(VmOutcome::into_complete)
@@ -344,7 +343,7 @@ pub(super) async fn run(
                     writeln!(io.stdout, "    {}+{n} = {value:?}", frame.top)?;
                 }
 
-                Ok::<_, crate::support::Error>(())
+                Ok::<_, Error>(())
             })?;
         }
 
@@ -362,7 +361,7 @@ pub(super) async fn run(
                 writeln!(io.stdout, "    {}+{n} = {value:?}", stack.top())?;
             }
 
-            Ok::<_, crate::support::Error>(())
+            Ok::<_, Error>(())
         })?;
     }
 

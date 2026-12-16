@@ -3,9 +3,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Context as _, Result};
+use because::Context as _;
 
 use crate::alloc::{Vec, VecDeque};
+use crate::cli::error::{Error, Message, Result};
 use crate::cli::{visitor, Io, SharedFlags};
 use crate::compile::FileSourceLoader;
 use crate::sync::Arc;
@@ -30,7 +31,7 @@ pub(super) fn load(
     let bytecode_path = path.with_extension("rnc");
 
     let source =
-        Source::from_path(path).with_context(|| anyhow!("cannot read file: {}", path.display()))?;
+        Source::from_path(path).with_context(|| Message::CannotReadFile(path.to_path_buf()))?;
 
     let mut sources = Sources::new();
     sources.insert(source)?;
@@ -139,17 +140,17 @@ pub(super) fn recurse_paths(
 
         let d = match fs::read_dir(path) {
             Ok(d) => d,
-            Err(error) => return Some(Err(anyhow::Error::from(error))),
+            Err(error) => return Some(Err(Error::from(error))),
         };
 
         for e in d {
             let e = match e {
                 Ok(e) => e,
-                Err(error) => return Some(Err(anyhow::Error::from(error))),
+                Err(error) => return Some(Err(Error::from(error))),
             };
 
             if let Err(error) = queue.try_push_back(e.path()) {
-                return Some(Err(anyhow::Error::from(error)));
+                return Some(Err(Error::from(error)));
             }
         }
     })

@@ -1,13 +1,14 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+use because::Context as _;
+
 use crate::doc::Artifacts;
 
-use anyhow::{Context, Result};
 use clap::Parser;
 
-use crate::alloc::prelude::*;
 use crate::alloc::Vec;
+use crate::cli::error::{Message, Result};
 use crate::cli::naming::Naming;
 use crate::cli::{AssetKind, CommandBase, Config, Entry, EntryPoint, ExitCode, Io, SharedFlags};
 use crate::compile::FileSourceLoader;
@@ -89,7 +90,7 @@ where
 
         let source = match Source::from_path(e.path()) {
             Ok(source) => source,
-            Err(error) => return Err(error).context(e.path().display().try_to_string()?),
+            Err(error) => return Err(error).context(Message::ReadingFile(e.path().to_path_buf())),
         };
 
         sources.insert(source)?;
@@ -120,14 +121,15 @@ where
     }
 
     let mut artifacts = Artifacts::new();
-    crate::ace::build_autocomplete(&mut artifacts, &context, &visitors, flags.extensions)?;
+    crate::ace::build_autocomplete(&mut artifacts, &context, &visitors, flags.extensions)
+        .context(Message::BuildingAutocomplete)?;
 
     if !flags.no_mode {
-        crate::ace::theme(&mut artifacts)?;
+        crate::ace::theme(&mut artifacts).context(Message::BuildingTheme)?;
     }
 
     for asset in artifacts.assets() {
-        asset.build(&root)?;
+        asset.build(&root).context(Message::BuildingAsset)?;
     }
 
     Ok(ExitCode::Success)

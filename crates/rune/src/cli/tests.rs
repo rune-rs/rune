@@ -4,10 +4,11 @@ use std::mem::take;
 use std::slice;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
+use because::Context as _;
 
 use crate::alloc::fmt::TryWrite;
 use crate::alloc::prelude::*;
+use crate::cli::error::{Error, Message, Result};
 use crate::cli::naming::Naming;
 use crate::cli::visitor;
 use crate::cli::{
@@ -103,7 +104,7 @@ pub(super) async fn run<'p, I>(
     options: &Options,
     entry: &mut Entry<'_>,
     entries: I,
-) -> anyhow::Result<ExitCode>
+) -> Result<ExitCode>
 where
     I: IntoIterator<Item = EntryPoint<'p>>,
 {
@@ -151,7 +152,7 @@ where
 
         let source = match Source::from_path(e.path()) {
             Ok(source) => source,
-            Err(error) => return Err(error).context(e.path().display().try_to_string()?),
+            Err(error) => return Err(error).context(Message::ReadingFile(e.path().to_path_buf())),
         };
 
         sources.insert(source)?;
@@ -210,7 +211,8 @@ where
         })?;
 
         let mut artifacts = crate::doc::Artifacts::without_assets();
-        crate::doc::build("root", &mut artifacts, None, slice::from_ref(&doc_visitor))?;
+        crate::doc::build("root", &mut artifacts, None, slice::from_ref(&doc_visitor))
+            .context(Message::BuildingDocumentation)?;
 
         if !c.filtered {
             let cases = populate_doc_tests(
@@ -235,7 +237,8 @@ where
     }
 
     let mut artifacts = crate::doc::Artifacts::without_assets();
-    crate::doc::build("root", &mut artifacts, Some(&context), &[])?;
+    crate::doc::build("root", &mut artifacts, Some(&context), &[])
+        .context(Message::BuildingDocumentation)?;
 
     if !c.filtered {
         let cases = populate_doc_tests(
@@ -360,7 +363,7 @@ where
 
         let mut emit = |color: Color, count: usize, singular: &str, plural: &str| {
             if count == 0 {
-                return Ok::<_, anyhow::Error>(());
+                return Ok::<_, Error>(());
             }
 
             if !take(&mut first) {
@@ -373,7 +376,7 @@ where
 
             section.append(format_args!("{count} "))?;
             section.append_with(what, color)?;
-            Ok::<_, anyhow::Error>(())
+            Ok::<_, Error>(())
         };
 
         emit(Color::Error, failures, "failure", "failures")?;

@@ -4,12 +4,14 @@ use std::path::PathBuf;
 
 use similar::{ChangeTag, TextDiff};
 
+use because::Context as _;
+
 use crate::alloc::prelude::*;
 use crate::alloc::BTreeSet;
+use crate::cli::error::{Message, Result};
 use crate::cli::{AssetKind, CommandBase, Config, Entry, EntryPoint, ExitCode, Io, SharedFlags};
 use crate::termcolor::{Color, ColorSpec, WriteColor};
 use crate::{Diagnostics, Options, Source, Sources};
-use anyhow::{Context, Result};
 
 mod cli {
     use std::path::PathBuf;
@@ -93,7 +95,7 @@ where
 
         sources.insert(match Source::from_path(e.path()) {
             Ok(source) => source,
-            Err(error) => return Err(error).context(e.path().display().try_to_string()?),
+            Err(error) => return Err(error).context(Message::ReadingFile(e.path().to_path_buf())),
         })?;
 
         let _ = crate::prepare(&mut sources)
@@ -120,7 +122,7 @@ where
 
         sources.insert(match Source::from_path(&path) {
             Ok(source) => source,
-            Err(error) => return Err(error).context(path.display().try_to_string()?),
+            Err(error) => return Err(error).context(Message::ReadingFile(path)),
         })?;
 
         let mut diagnostics = Diagnostics::new();
@@ -223,7 +225,7 @@ where
     Ok(ExitCode::Success)
 }
 
-fn diff(io: &mut Io, source: &str, val: &str, col: &Colors) -> Result<(), anyhow::Error> {
+fn diff(io: &mut Io, source: &str, val: &str, col: &Colors) -> Result<()> {
     let diff = TextDiff::from_lines(source, val);
 
     for (idx, group) in diff.grouped_ops(3).iter().enumerate() {
