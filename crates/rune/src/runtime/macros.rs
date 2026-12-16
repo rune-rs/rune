@@ -52,7 +52,8 @@ macro_rules! inline_macros {
 }
 
 macro_rules! range_iter {
-    ($range:ident, $name:ident<$ty:ident> $(, { $($item:tt)* })?) => {
+    ($range:ident, $(#[$meta:meta])* $name:ident<$ty:ident> $(, { $($item:tt)* })?) => {
+        $(#[$meta])*
         #[derive(Any)]
         #[rune(item = ::std::ops)]
         pub(crate) struct $name<$ty>
@@ -106,8 +107,8 @@ macro_rules! range_iter {
 }
 
 macro_rules! double_ended_range_iter {
-    ($range:ident, $name:ident<$ty:ident> $(, { $($item:tt)* })?) => {
-        range_iter!($range, $name<$ty> $(, { $($item)* })*);
+    ($range:ident, $(#[$meta:meta])* $name:ident<$ty:ident> $(, { $($item:tt)* })?) => {
+        range_iter!($range, $(#[$meta])* $name<$ty> $(, { $($item)* })*);
 
         impl<T> $name<T>
         where

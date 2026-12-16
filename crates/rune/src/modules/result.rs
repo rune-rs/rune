@@ -9,11 +9,18 @@ use crate::alloc::prelude::*;
 use crate::runtime::{
     ControlFlow, EnvProtocolCaller, Formatter, Function, Hasher, Panic, Protocol, Value, VmError,
 };
-use crate::{hash_in, ContextError, Hash, Module};
+use crate::{docstring, hash_in, ContextError, Hash, Module};
 
 /// The [`Result`] type.
 ///
 /// This module deals with the fundamental [`Result`] type in Rune.
+///
+/// # Examples
+///
+/// ```rune
+/// assert_eq!("42".parse::<i64>().ok(), Some(42));
+/// assert!("not a number".parse::<i64>().is_err());
+/// ```
 #[rune::module(::std::result)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
@@ -21,7 +28,24 @@ pub fn module() -> Result<Module, ContextError> {
     // Sorted for ease of finding
     let mut result = m
         .ty::<Result<Value, Value>>()?
-        .static_docs(&["Result is a type that represents either success (Ok) or failure (Err)."])?
+        .docs(docstring! {
+            /// Result is a type that represents either success (Ok) or failure (Err).
+            ///
+            /// # Examples
+            ///
+            /// ```rune
+            /// fn divide(a, b) {
+            ///     if b == 0 {
+            ///         Err("division by zero")
+            ///     } else {
+            ///         Ok(a / b)
+            ///     }
+            /// }
+            ///
+            /// assert_eq!(divide(4, 2), Ok(2));
+            /// assert_eq!(divide(1, 0), Err("division by zero"));
+            /// ```
+        })?
         .make_enum(&["Ok", "Err"])?;
 
     result

@@ -17,6 +17,18 @@ use crate::runtime::{
 use crate::{ContextError, Module};
 
 /// Overloadable operators and associated types.
+///
+/// # Examples
+///
+/// ```rune
+/// let values = [];
+///
+/// for value in 0..3 {
+///     values.push(value);
+/// }
+///
+/// assert_eq!(values, [0, 1, 2]);
+/// ```
 #[rune::module(::std::ops)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;

@@ -300,7 +300,7 @@ where
     }
 }
 
-range_iter!(RangeFrom, RangeFromIter<T>, {
+range_iter!(RangeFrom, #[doc = " An iterator over a `start..` range."] RangeFromIter<T>, {
     #[rune::function(instance, keep, protocol = SIZE_HINT)]
     #[inline]
     pub(crate) fn size_hint(&self) -> (u64, Option<u64>) {

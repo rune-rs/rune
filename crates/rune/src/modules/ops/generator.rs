@@ -9,6 +9,17 @@ use crate::runtime::{EnvProtocolCaller, Formatter, Generator, GeneratorState, Va
 use crate::{docstring, ContextError, Module};
 
 /// Types related to generators.
+///
+/// # Examples
+///
+/// ```rune
+/// fn generate() {
+///     yield 1;
+///     yield 2;
+/// }
+///
+/// assert_eq!(generate().iter().collect::<Vec>(), [1, 2]);
+/// ```
 #[rune::module(::std::ops::generator)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
@@ -25,6 +36,21 @@ pub fn module() -> Result<Module, ContextError> {
 
         m.ty::<Iter>()?.docs(docstring! {
             /// An iterator over a generator.
+            ///
+            /// # Examples
+            ///
+            /// ```rune
+            /// fn generate() {
+            ///     yield 1;
+            ///     yield 2;
+            /// }
+            ///
+            /// let it = generate().iter();
+            ///
+            /// assert_eq!(it.next(), Some(1));
+            /// assert_eq!(it.next(), Some(2));
+            /// assert_eq!(it.next(), None);
+            /// ```
         })?;
         m.function_meta(Iter::next__meta)?;
         m.implement_trait::<Iter>(rune::item!(::std::iter::Iterator))?;
@@ -33,6 +59,22 @@ pub fn module() -> Result<Module, ContextError> {
     {
         m.ty::<GeneratorState>()?.docs(docstring! {
             /// Enum indicating the state of a generator.
+            ///
+            /// # Examples
+            ///
+            /// ```rune
+            /// use std::ops::GeneratorState;
+            ///
+            /// fn generate() {
+            ///     yield 1;
+            ///     2
+            /// }
+            ///
+            /// let g = generate();
+            ///
+            /// assert_eq!(g.resume(()), GeneratorState::Yielded(1));
+            /// assert_eq!(g.resume(()), GeneratorState::Complete(2));
+            /// ```
         })?;
 
         m.function_meta(generator_state_partial_eq__meta)?;
