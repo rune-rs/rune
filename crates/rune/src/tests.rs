@@ -517,6 +517,8 @@ mod f64;
 mod format_spec;
 #[cfg(not(miri))]
 mod highlight;
+#[cfg(all(not(miri), feature = "doc"))]
+mod std_docs;
 #[cfg(not(miri))]
 mod syntax_tree;
 // Deliberately not excluded from miri, unlike the rest of this module: passing

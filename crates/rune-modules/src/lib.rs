@@ -142,3 +142,6 @@ entry! {
     {time, "time"},
     {toml, "toml", ser, de},
 }
+
+#[cfg(test)]
+mod tests;
