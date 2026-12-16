@@ -4,7 +4,6 @@ use crate::compile::context::ContextMeta;
 use crate::compile::meta;
 use crate::doc::{Visitor, VisitorData};
 use crate::item::{ComponentRef, IntoComponent};
-use crate::runtime::ConstValue;
 use crate::runtime::Protocol;
 use crate::{Hash, Item, ItemBuf};
 
@@ -97,7 +96,7 @@ pub(crate) enum Kind<'a> {
     Enum,
     Macro,
     Function(Function<'a>),
-    Const(#[allow(unused)] &'a ConstValue),
+    Const,
     Module,
     Trait,
 }
@@ -260,10 +259,7 @@ impl<'a> Context<'a> {
                 arguments: f.arguments.as_deref(),
                 return_type: &f.return_type,
             }),
-            meta::Kind::Const => {
-                let const_value = self.context?.get_const_value(meta.hash)?;
-                Kind::Const(const_value)
-            }
+            meta::Kind::Const => Kind::Const,
             meta::Kind::Macro => Kind::Macro,
             meta::Kind::Module => Kind::Module,
             meta::Kind::Trait => Kind::Trait,
@@ -434,6 +430,7 @@ fn visitor_meta_to_meta<'a>(base: &'a Item, data: &'a VisitorData) -> Meta<'a> {
             arguments: f.arguments.as_deref(),
             return_type: &f.return_type,
         }),
+        Some(meta::Kind::Const) => Kind::Const,
         Some(meta::Kind::Module) => Kind::Module,
         _ => Kind::Unsupported,
     };

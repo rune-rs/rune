@@ -284,6 +284,16 @@ pub(crate) fn build<'m>(
 
     let doc = cx.render_docs(meta, meta.docs, true)?;
 
+    for (_, name) in cx.context.iter_components(meta.item)? {
+        let item = meta.item.join([name])?;
+
+        for m in cx.context.meta(&item)? {
+            if matches!(m.kind, Kind::Const) {
+                cx.capture_constant_tests(m)?;
+            }
+        }
+    }
+
     let builder = Builder::new(cx, move |cx| {
         cx.type_template.render(&Params {
             shared: cx.shared()?,

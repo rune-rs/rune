@@ -87,7 +87,7 @@ impl<'a> AutoCompleteCtx<'a> {
                         self.fixed.try_insert(item.try_clone()?, meta)?;
                     }
                 }
-                Kind::Const(_) => {
+                Kind::Const => {
                     self.fixed.try_insert(item.try_clone()?, meta)?;
                 }
                 Kind::Module => {
@@ -333,7 +333,7 @@ impl<'a> AutoCompleteCtx<'a> {
 
                     self.write_hint(f, &value, info, 0, Some(&caption), doc.as_deref())?;
                 }
-                Kind::Const(_) => {
+                Kind::Const => {
                     let name = self.get_name(item)?;
                     let doc = self.doc_to_html(meta).ok().flatten();
                     self.write_hint(f, &name, "Const", 10, None, doc.as_deref())?;

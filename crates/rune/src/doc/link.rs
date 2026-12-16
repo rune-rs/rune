@@ -87,9 +87,9 @@ impl Flavor {
             Flavor::Type => matches!(kind, Kind::Type | Kind::Struct | Kind::Enum),
             Flavor::Module => matches!(kind, Kind::Module),
             Flavor::Function => matches!(kind, Kind::Function(..)),
-            Flavor::Const => matches!(kind, Kind::Const(..)),
+            Flavor::Const => matches!(kind, Kind::Const),
             Flavor::Variant => matches!(kind, Kind::Variant),
-            Flavor::Value => matches!(kind, Kind::Function(..) | Kind::Const(..) | Kind::Variant),
+            Flavor::Value => matches!(kind, Kind::Function(..) | Kind::Const | Kind::Variant),
         }
     }
 }
@@ -315,10 +315,8 @@ fn self_type_of<'a>(context: &Context<'_>, scope: Meta<'a>) -> alloc::Result<Opt
     }
 
     if let Some(parent) = scope.item.parent() {
-        if matches!(
-            scope.kind,
-            Kind::Function(..) | Kind::Variant | Kind::Const(..)
-        ) && page_kind(context, parent)?.is_some()
+        if matches!(scope.kind, Kind::Function(..) | Kind::Variant | Kind::Const)
+            && page_kind(context, parent)?.is_some()
         {
             return Ok(Some(parent));
         }
@@ -434,7 +432,7 @@ fn target_of(
         Kind::Macro => (2, own(ItemKind::Macro, "macro")?),
         // Constants have no page of their own, nor an entry on any other, so
         // the closest thing is the page of what holds them.
-        Kind::Const(..) => match on_parent("", "constant")? {
+        Kind::Const => match on_parent("", "constant")? {
             Some(target) => (2, target),
             None => match item.parent() {
                 Some(parent) => (

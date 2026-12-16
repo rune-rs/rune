@@ -2,6 +2,7 @@ mod js;
 mod type_;
 
 use core::fmt;
+use core::mem::{replace, take};
 use core::str;
 
 use anyhow::{anyhow, bail, Context as _, Result};
@@ -170,6 +171,7 @@ pub(crate) fn build(
         tests: Vec::new(),
         prelude: Prelude::with_default_prelude()?,
         warned: HashSet::new(),
+        constants: HashSet::new(),
     };
 
     let mut queue = initial.into_iter().try_collect::<VecDeque<_>>()?;
@@ -364,6 +366,8 @@ pub(crate) struct Ctxt<'a, 'm> {
     /// Unresolved links which have been warned about, by the item whose
     /// documentation they are in.
     warned: HashSet<(Hash, String)>,
+    /// Constants whose examples have been collected.
+    constants: HashSet<Hash>,
 }
 
 impl<'m> Ctxt<'_, 'm> {
@@ -512,6 +516,23 @@ impl<'m> Ctxt<'_, 'm> {
         }
 
         self.render_markdown(meta, &input, capture_tests)
+    }
+
+    /// Collect the examples of a constant, which has no page or entry of its
+    /// own for its documentation to be rendered into.
+    fn capture_constant_tests(&mut self, meta: Meta<'m>) -> Result<()> {
+        // A constant of something which is both a type and a module, like
+        // `u64::MAX`, is found once through each.
+        if !self.constants.try_insert(meta.hash)? {
+            return Ok(());
+        }
+
+        let item = replace(&mut self.state.item, meta.item);
+        let kind = take(&mut self.state.kind);
+        self.render_docs(meta, meta.docs, true)?;
+        self.state.item = item;
+        self.state.kind = kind;
+        Ok(())
     }
 
     /// Render markdown written in the documentation of `meta`.
@@ -1144,6 +1165,9 @@ fn module<'m>(
                         args: cx.args_to_string(f.signature, f.arguments)?,
                         doc: cx.render_line_docs(m, m.docs)?,
                     })?;
+                }
+                Kind::Const => {
+                    cx.capture_constant_tests(m)?;
                 }
                 Kind::Module => {
                     // Skip over crate items, since they are added separately.

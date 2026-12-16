@@ -13,7 +13,12 @@ use crate::{ContextError, Module};
 #[rune::module(::std::i64)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
-    signed!(m, i64);
+    signed!(
+        m,
+        i64,
+        min(-9223372036854775808, "&minus;2<sup>63</sup>"),
+        max(9223372036854775807, "2<sup>63</sup> &minus; 1"),
+    );
     Ok(m)
 }
 
