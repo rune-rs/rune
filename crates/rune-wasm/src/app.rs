@@ -273,8 +273,13 @@ struct ShellProps {
 
 #[function_component]
 fn Shell(props: &ShellProps) -> Html {
-    let site = use_context::<Rc<Site>>().expect("site context");
+    let site = use_context::<Rc<Site>>();
     let route = use_route::<Route>();
+
+    let Some(site) = site else {
+        return missing();
+    };
+
     let links = &site.links;
 
     let wide = matches!(route, Some(Route::Playground | Route::Home));
@@ -369,9 +374,13 @@ fn loading() -> Html {
 
 #[function_component]
 fn Home() -> Html {
-    let site = use_context::<Rc<Site>>().expect("site context");
+    let site = use_context::<Rc<Site>>();
     let home = use_content::<model::Home>(String::from("home.json"));
     use_title(None);
+
+    let Some(site) = site else {
+        return missing();
+    };
 
     let home = match &home {
         Load::Loading => return loading(),
@@ -593,8 +602,12 @@ fn Install(props: &InstallProps) -> Html {
 
 #[function_component]
 fn Posts() -> Html {
-    let site = use_context::<Rc<Site>>().expect("site context");
+    let site = use_context::<Rc<Site>>();
     use_title(Some(String::from("Blog")));
+
+    let Some(site) = site else {
+        return missing();
+    };
 
     let posts = site.posts.iter().map(|post| {
         html! {
@@ -646,9 +659,11 @@ struct PostProps {
 
 #[function_component]
 fn Post(props: &PostProps) -> Html {
-    let site = use_context::<Rc<Site>>().expect("site context");
+    let site = use_context::<Rc<Site>>();
     let document = use_content::<Document>(format!("posts/{}.json", props.slug));
-    let summary = site.posts.iter().find(|p| p.slug == props.slug);
+    let summary = site
+        .as_ref()
+        .and_then(|site| site.posts.iter().find(|p| p.slug == props.slug));
     use_title(summary.map(|s| s.title.clone()));
 
     let Some(summary) = summary else {
@@ -675,8 +690,12 @@ fn Post(props: &PostProps) -> Html {
 
 #[function_component]
 fn Playground() -> Html {
-    let site = use_context::<Rc<Site>>().expect("site context");
+    let site = use_context::<Rc<Site>>();
     use_title(Some(String::from("Playground")));
+
+    let Some(site) = site else {
+        return missing();
+    };
 
     let props = editor::Props {
         source: site.playground.trim().to_owned(),

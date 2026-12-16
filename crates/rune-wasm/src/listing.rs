@@ -115,16 +115,16 @@ fn split_args(args: &str) -> Vec<Arg> {
 
     for (at, c) in args.char_indices() {
         match c {
-            '(' | '[' | '{' => depth += 1,
+            '(' | '[' | '{' => depth = depth.saturating_add(1),
             ')' | ']' | '}' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
-                push(&args[start..at]);
-                start = at + 1;
+                push(args.get(start..at).unwrap_or_default());
+                start = at.saturating_add(1);
             }
             _ => {}
         }
     }
 
-    push(&args[start..]);
+    push(args.get(start..).unwrap_or_default());
     out
 }

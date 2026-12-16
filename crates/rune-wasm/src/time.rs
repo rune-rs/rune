@@ -25,8 +25,15 @@ pub fn module() -> Result<Module, ContextError> {
 struct Duration(i32);
 
 impl Duration {
-    fn from_secs(value: i64) -> Self {
-        Self(value as i32 * 1000)
+    fn from_secs(value: i64) -> Result<Self, VmError> {
+        let millis = i32::try_from(value)
+            .ok()
+            .and_then(|secs| secs.checked_mul(1000));
+
+        match millis {
+            Some(millis) => Ok(Self(millis)),
+            None => Err(VmError::panic("Duration is out of range")),
+        }
     }
 }
 

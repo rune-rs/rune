@@ -39,6 +39,10 @@ pub(crate) enum Message {
     EmittingDiagnostics,
     #[message("Converting instructions to UTF-8")]
     ConvertingInstructions,
+    #[message("Dumping instructions")]
+    DumpingInstructions,
+    #[message("Writing the result")]
+    WritingResult,
 }
 
 #[derive(Debug, because::Source)]
@@ -48,4 +52,5 @@ enum Source {
     Context(ContextError),
     ParseOption(ParseOptionError),
     Emit(EmitError),
+    Io(std::io::Error),
 }
