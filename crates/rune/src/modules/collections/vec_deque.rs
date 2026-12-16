@@ -12,6 +12,17 @@ use crate::runtime::{
 use crate::{Any, ContextError, Module};
 
 /// A dynamic vec deque.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::VecDeque;
+///
+/// let deque = VecDeque::new();
+/// deque.push_back(2);
+/// deque.push_front(1);
+/// assert_eq!(deque.pop_front(), Some(1));
+/// ```
 #[rune::module(::std::collections::vec_deque)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
@@ -792,6 +803,21 @@ fn from(vec: Vec) -> VecDeque {
     VecDeque::from(vec)
 }
 
+/// A double-ended iterator over a deque.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::VecDeque;
+///
+/// let deque = VecDeque::from::<Vec>([1, 2, 3]);
+///
+/// let it = deque.iter();
+/// assert_eq!(it.next(), Some(1));
+/// assert_eq!(it.next_back(), Some(3));
+/// assert_eq!(it.next(), Some(2));
+/// assert_eq!(it.next(), None);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::collections::vec_deque, dismantle)]
 pub(crate) struct Iter {

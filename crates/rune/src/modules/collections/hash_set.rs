@@ -14,6 +14,16 @@ use crate::runtime::{
 use crate::{Any, ContextError, Module};
 
 /// A dynamic hash set.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::HashSet;
+///
+/// let set = HashSet::new();
+/// set.insert(1);
+/// assert!(set.contains(1));
+/// ```
 #[rune::module(::std::collections::hash_set)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
@@ -424,6 +434,16 @@ impl HashSet {
     }
 
     /// Extend this set from an iterator.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// use std::collections::HashSet;
+    ///
+    /// let set = HashSet::from_iter([1, 2]);
+    /// set.extend([2, 3]);
+    /// assert_eq!(set, HashSet::from_iter([1, 2, 3]));
+    /// ```
     #[rune::function(keep)]
     fn extend(&mut self, value: Value) -> Result<(), VmError> {
         let mut caller = EnvProtocolCaller;
@@ -584,6 +604,19 @@ impl HashSet {
     }
 }
 
+/// An iterator over a hash set.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::HashSet;
+///
+/// let set = HashSet::from_iter([2, 1]);
+///
+/// let out = set.iter().collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, [1, 2]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::collections::hash_set)]
 pub(crate) struct Iter {
@@ -609,6 +642,20 @@ impl Iter {
     }
 }
 
+/// An iterator over the values which are in both of two hash sets.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::HashSet;
+///
+/// let a = HashSet::from_iter([1, 2]);
+/// let b = HashSet::from_iter([2, 3]);
+///
+/// let out = a.intersection(b).collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, [2]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::collections::hash_set, dismantle)]
 pub(crate) struct Intersection {
@@ -644,6 +691,20 @@ impl Intersection {
     }
 }
 
+/// An iterator over the values which are in one hash set but not in another.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::HashSet;
+///
+/// let a = HashSet::from_iter([1, 2]);
+/// let b = HashSet::from_iter([2, 3]);
+///
+/// let out = a.difference(b).collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, [1]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::collections::hash_set, dismantle)]
 pub(crate) struct Difference {
@@ -679,6 +740,20 @@ impl Difference {
     }
 }
 
+/// An iterator over the values which are in either of two hash sets.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::HashSet;
+///
+/// let a = HashSet::from_iter([1, 2]);
+/// let b = HashSet::from_iter([2, 3]);
+///
+/// let out = a.union(b).collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, [1, 2, 3]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::collections::hash_set, dismantle)]
 pub(crate) struct Union {

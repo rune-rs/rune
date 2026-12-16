@@ -63,6 +63,17 @@ pub type Values<'a> = hash_map::Values<'a, String, Value>;
 
 /// Struct representing a dynamic anonymous object.
 ///
+/// # Examples
+///
+/// ```rune
+/// let object = #{foo: 42};
+/// object.insert("bar", true);
+///
+/// assert_eq!(object.len(), 2);
+/// assert_eq!(object.get("foo"), Some(42));
+/// assert_eq!(object.get("baz"), None);
+/// ```
+///
 /// # Rust Examples
 ///
 /// ```rust
@@ -282,6 +293,14 @@ impl Object {
     ///
     /// The values are taken apart rather than dropped where they are - see
     /// `Object::dismantle`.
+    ///
+    /// # Examples
+    ///
+    /// ```rune
+    /// let object = #{a: 1, b: 2};
+    /// object.clear();
+    /// assert!(object.is_empty());
+    /// ```
     #[inline]
     #[rune::function(keep, path = Self::clear)]
     pub(crate) fn rune_clear(&mut self) {
@@ -477,6 +496,17 @@ impl fmt::Debug for Object {
     }
 }
 
+/// An iterator over the entries of an object.
+///
+/// # Examples
+///
+/// ```rune
+/// let object = #{a: 1, b: 2};
+///
+/// let out = object.iter().collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, [("a", 1), ("b", 2)]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::object, name = Iter, dismantle)]
 pub struct RuneIter {
@@ -530,6 +560,17 @@ impl iter::Iterator for RuneIter {
     }
 }
 
+/// An iterator over the keys of an object.
+///
+/// # Examples
+///
+/// ```rune
+/// let object = #{a: 1, b: 2};
+///
+/// let out = object.keys().collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, ["a", "b"]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::object, name = Keys, dismantle)]
 pub struct RuneIterKeys {
@@ -583,6 +624,17 @@ impl iter::Iterator for RuneIterKeys {
     }
 }
 
+/// An iterator over the values of an object.
+///
+/// # Examples
+///
+/// ```rune
+/// let object = #{a: 1, b: 2};
+///
+/// let out = object.values().collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, [1, 2]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::object, name = Values, dismantle)]
 pub struct RuneValues {

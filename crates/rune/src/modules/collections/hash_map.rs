@@ -9,6 +9,16 @@ use crate::runtime::{
 use crate::{Any, ContextError, Module};
 
 /// A dynamic hash map.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::HashMap;
+///
+/// let map = HashMap::new();
+/// map.insert("a", 1);
+/// assert_eq!(map.get("a"), Some(1));
+/// ```
 #[rune::module(::std::collections::hash_map)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
@@ -729,6 +739,18 @@ impl HashMap {
 }
 
 /// An iterator over a hash map.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::HashMap;
+///
+/// let map = HashMap::from_iter([("a", 1), ("b", 2)]);
+///
+/// let out = map.iter().collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, [("a", 1), ("b", 2)]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::collections::hash_map)]
 pub(crate) struct Iter {
@@ -749,6 +771,18 @@ impl Iter {
 }
 
 /// An iterator over a the keys in a hash map.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::HashMap;
+///
+/// let map = HashMap::from_iter([("a", 1), ("b", 2)]);
+///
+/// let out = map.keys().collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, ["a", "b"]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::collections::hash_map)]
 pub(crate) struct Keys {
@@ -769,6 +803,18 @@ impl Keys {
 }
 
 /// An iterator over a the values in a hash map.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::collections::HashMap;
+///
+/// let map = HashMap::from_iter([("a", 1), ("b", 2)]);
+///
+/// let out = map.values().collect::<Vec>();
+/// out.sort();
+/// assert_eq!(out, [1, 2]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::collections::hash_map)]
 pub(crate) struct Values {

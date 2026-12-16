@@ -3,6 +3,17 @@ use crate::runtime::{Dismantle, Handover, Ref, Value};
 use crate::Any;
 
 /// An efficient reference counter iterator over a vector.
+///
+/// # Examples
+///
+/// ```rune
+/// let it = [1, 2, 3].iter();
+///
+/// assert_eq!(it.next(), Some(1));
+/// assert_eq!(it.next_back(), Some(3));
+/// assert_eq!(it.next(), Some(2));
+/// assert_eq!(it.next(), None);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::slice, dismantle)]
 pub struct Iter {
