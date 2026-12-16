@@ -318,6 +318,9 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Fixed
 
+- Lines such as `#[test]` and `#[bench]` are kept in documentation examples.
+  Every line starting with `#` used to be hidden. Now only `# ` and a lone `#`
+  hide a line, as in rustdoc, and `##` stands for a literal `#`.
 - `len()` can be called on the iterator returned by the `iter` method of a vector
   or slice, such as `[1, 2, 3].iter().len()`. It used to fail with a missing
   instance function.

@@ -34,11 +34,9 @@ pub fn module() -> Result<Module, ContextError> {
         /// # Examples
         ///
         /// ```rune,no_run
-        /// mod benches {
-        ///     #[bench]
-        ///     fn addition(b) {
-        ///         b.iter(|| 1 + 2);
-        ///     }
+        /// #[bench]
+        /// fn addition(b) {
+        ///     b.iter(|| 1 + 2);
         /// }
         /// ```
     })?;
@@ -65,12 +63,10 @@ impl Bencher {
     /// # Examples
     ///
     /// ```rune,no_run
-    /// mod benches {
-    ///     #[bench]
-    ///     fn addition(b) {
-    ///         let values = [1, 2, 3];
-    ///         b.iter(|| values.iter().sum::<i64>());
-    ///     }
+    /// #[bench]
+    /// fn addition(b) {
+    ///     let values = [1, 2, 3];
+    ///     b.iter(|| values.iter().sum::<i64>());
     /// }
     /// ```
     #[rune::function]
