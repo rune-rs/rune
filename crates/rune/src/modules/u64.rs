@@ -13,7 +13,12 @@ use crate::{ContextError, Module};
 #[rune::module(::std::u64)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
-    unsigned!(m, u64);
+    unsigned!(
+        m,
+        u64,
+        min(0, "0"),
+        max(18446744073709551615, "2<sup>64</sup> &minus; 1"),
+    );
     Ok(m)
 }
 

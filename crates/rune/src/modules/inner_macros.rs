@@ -1,9 +1,12 @@
+/// The bounds of `$ty` are passed in twice, as the literal its example asserts
+/// and as the way it is written in prose, since `concat!` cannot evaluate
+/// `<$ty>::MIN`.
 macro_rules! unsigned {
-    ($m:ident, $ty:ty) => {
-        unsigned!($m, $ty, stringify!($ty));
-    };
-
-    ($m:ident, $ty:ty, $n:expr) => {
+    (
+        $m:ident, $ty:ty,
+        min($min:literal, $min_prose:literal),
+        max($max:literal, $max_prose:literal) $(,)?
+    ) => {
         $m.function_meta(parse)?;
         $m.function_meta(to_float)?;
 
@@ -51,14 +54,14 @@ macro_rules! unsigned {
             .build()?
             .docs($crate::docstring! {
                 /// The smallest value that can be represented by this integer type
-                /// (&minus;2<sup>63</sup>).
+                #[doc = concat!(" (", $min_prose, ").")]
                 ///
                 /// # Examples
                 ///
                 /// Basic usage:
                 ///
                 /// ```rune
-                #[doc = concat!(" assert_eq!(", $n, "::MIN, -9223372036854775808);")]
+                #[doc = concat!(" assert_eq!(", stringify!($ty), "::MIN, ", $min, stringify!($ty), ");")]
                 /// ```
             })?;
 
@@ -66,14 +69,14 @@ macro_rules! unsigned {
             .build()?
             .docs($crate::docstring! {
                 /// The largest value that can be represented by this integer type
-                /// (2<sup>63</sup> &minus; 1).
+                #[doc = concat!(" (", $max_prose, ").")]
                 ///
                 /// # Examples
                 ///
                 /// Basic usage:
                 ///
                 /// ```rune
-                #[doc = concat!(" assert_eq!(", $n, "::MAX, 9223372036854775807);")]
+                #[doc = concat!(" assert_eq!(", stringify!($ty), "::MAX, ", $max, stringify!($ty), ");")]
                 /// ```
             })?;
     };
@@ -611,8 +614,8 @@ macro_rules! unsigned_fns {
 }
 
 macro_rules! signed {
-    ($m:ident, $ty:ty) => {
-        unsigned!($m, $ty, stringify!($ty));
+    ($m:ident, $ty:ty, $($bounds:tt)*) => {
+        unsigned!($m, $ty, $($bounds)*);
 
         $m.function_meta(abs)?;
         $m.function_meta(checked_abs)?;

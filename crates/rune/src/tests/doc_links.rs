@@ -302,8 +302,11 @@ fn links_in_a_script_are_rendered() {
         /// A helper.
         pub struct Helper;
 
+        /// A limit.
+        pub const LIMIT = 1;
+
         /// Uses [Helper], [`crate::Helper`], [`Vec`], [link][self::Helper],
-        /// [inline](Helper) and [Missing].
+        /// [inline](Helper), [LIMIT] and [Missing].
         pub fn f() {}
         "#,
     );
@@ -333,6 +336,12 @@ fn links_in_a_script_are_rendered() {
 
     assert!(
         html.contains(r#"<a href="Helper.struct.html" title="struct Helper">Helper</a>"#),
+        "{html}"
+    );
+
+    // A constant has no page, so it links to the module which holds it.
+    assert!(
+        html.contains(r#"<a href="../script.module.html" title="constant LIMIT">LIMIT</a>"#),
         "{html}"
     );
 

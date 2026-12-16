@@ -355,6 +355,10 @@ host which has some should pass it to `Vm::with_seed`.
   reported as being zero bytes long, so a unit using it as its storage executed
   its first instruction forever, and iterating over the instructions never
   ended.
+- `rune test` runs the examples in the documentation of constants, both in
+  modules and associated with types, which it used to leave out. The `MIN` and
+  `MAX` of `u64` documented the bounds of `i64`. A documentation link to a
+  constant declared by a script resolves, as one to a native constant does.
 
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be
