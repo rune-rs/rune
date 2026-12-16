@@ -15,7 +15,7 @@ use crate::runtime::{
     RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive, Ref, Repr, ToValue, TypeOf,
     Value, VmError, VmErrorKind,
 };
-use crate::{Any, ContextError, Module, TypeHash};
+use crate::{docstring, Any, ContextError, Module, TypeHash};
 
 /// Strings.
 ///
@@ -33,7 +33,17 @@ use crate::{Any, ContextError, Module, TypeHash};
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
 
-    m.ty::<String>()?;
+    m.ty::<String>()?.docs(docstring! {
+        /// A UTF-8 encoded, growable string.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// let s = String::from("Hello");
+        /// s.push_str(" World");
+        /// assert_eq!(s, "Hello World");
+        /// ```
+    })?;
 
     m.function_meta(string_from)?;
     m.function_meta(string_from_str)?;
@@ -56,7 +66,29 @@ pub fn module() -> Result<Module, ContextError> {
     m.function_meta(char_at)?;
     m.function_meta(split)?;
     m.function_meta(split_once)?;
-    m.associated_function("split_str", __rune_fn__split)?;
+    m.associated_function("split_str", __rune_fn__split)?
+        .docs(docstring! {
+            /// Returns an iterator over the substrings of this string, separated by a
+            /// pattern.
+            ///
+            /// The pattern can be a [`String`], a [`char`], or a function which takes a
+            /// [`char`] and returns `true` if it is a separator.
+            ///
+            /// [`char`]: prim@char
+            ///
+            /// # Examples
+            ///
+            /// ```rune
+            /// let v = "lion::tiger".split_str("::").collect::<Vec>();
+            /// assert_eq!(v, ["lion", "tiger"]);
+            ///
+            /// let v = "a b".split_str(' ').collect::<Vec>();
+            /// assert_eq!(v, ["a", "b"]);
+            ///
+            /// let v = "abc1def".split_str(char::is_numeric).collect::<Vec>();
+            /// assert_eq!(v, ["abc", "def"]);
+            /// ```
+        })?;
     m.function_meta(trim)?;
     m.function_meta(trim_end)?;
     m.function_meta(replace)?;
@@ -1211,6 +1243,13 @@ fn get(this: &str, key: Value) -> Result<Option<String>, VmError> {
 }
 
 /// The add operation for strings.
+///
+/// # Examples
+///
+/// ```rune
+/// let s = "Hello" + " World";
+/// assert_eq!(s, "Hello World");
+/// ```
 #[rune::function(instance, protocol = ADD)]
 fn add(a: &str, b: &str) -> Result<String, VmError> {
     let mut string = String::try_with_capacity(a.len() + b.len())?;
@@ -1220,6 +1259,14 @@ fn add(a: &str, b: &str) -> Result<String, VmError> {
 }
 
 /// The add assign operation for strings.
+///
+/// # Examples
+///
+/// ```rune
+/// let s = String::from("Hello");
+/// s += " World";
+/// assert_eq!(s, "Hello World");
+/// ```
 #[rune::function(instance, protocol = ADD_ASSIGN)]
 fn add_assign(this: &mut String, other: &str) -> Result<(), VmError> {
     this.try_push_str(other)?;
@@ -1227,6 +1274,15 @@ fn add_assign(this: &mut String, other: &str) -> Result<(), VmError> {
 }
 
 /// Get a specific string index.
+///
+/// Panics if the slice is out of bounds or not on a character boundary.
+///
+/// # Examples
+///
+/// ```rune
+/// let s = "Hello World";
+/// assert_eq!(s[0..5], "Hello");
+/// ```
 #[rune::function(instance, protocol = INDEX_GET)]
 fn index_get(s: &str, key: Value) -> Result<String, VmError> {
     match get(s, key)? {
@@ -1412,6 +1468,18 @@ fn to_uppercase(s: &str) -> Result<String, VmError> {
     Ok(uppercase)
 }
 
+/// An iterator over the [`char`]s of a string.
+///
+/// [`char`]: prim@char
+///
+/// # Examples
+///
+/// ```rune
+/// let chars = "ab".chars();
+/// assert_eq!(chars.next(), Some('a'));
+/// assert_eq!(chars.next_back(), Some('b'));
+/// assert_eq!(chars.next(), None);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::string)]
 struct Chars {
@@ -1515,6 +1583,16 @@ impl Pattern for Function {
     }
 }
 
+/// An iterator over the substrings of a string, separated by a pattern.
+///
+/// # Examples
+///
+/// ```rune
+/// let parts = "a,b".split_str(',');
+/// assert_eq!(parts.next(), Some("a"));
+/// assert_eq!(parts.next(), Some("b"));
+/// assert_eq!(parts.next(), None);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::string, dismantle)]
 pub(crate) struct Split<T>
