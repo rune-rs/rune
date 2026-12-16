@@ -1,6 +1,6 @@
 use core::mem::replace;
 
-use anyhow::{Context, Result};
+use because::Context;
 use relative_path::RelativePathBuf;
 use serde::Serialize;
 
@@ -9,6 +9,7 @@ use crate::alloc::fmt::TryWrite;
 use crate::alloc::prelude::*;
 use crate::doc::artifacts::TestKind;
 use crate::doc::context::{Assoc, AssocFnKind, Kind, Meta};
+use crate::doc::{Message, Result};
 use crate::item::ComponentRef;
 use crate::{Hash, Item};
 
@@ -119,7 +120,7 @@ pub(super) fn build_assoc_fns<'m>(
         let name = item
             .last()
             .and_then(|c| c.as_str())
-            .context("Missing trait name")?;
+            .context(Message::MissingTraitName)?;
 
         let url = cx.item_path(item, ItemKind::Trait)?;
 
@@ -280,7 +281,7 @@ pub(crate) fn build<'m>(
     let module = cx.module_path_html(meta, false)?;
 
     let (protocols, methods, variants, index, traits) = build_assoc_fns(cx, meta)?;
-    let name = meta.item.last().context("Missing module name")?;
+    let name = meta.item.last().context(Message::MissingModuleName)?;
 
     let doc = cx.render_docs(meta, meta.docs, true)?;
 

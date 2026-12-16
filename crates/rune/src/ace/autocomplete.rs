@@ -1,6 +1,6 @@
 use core::str;
 
-use anyhow::{Context as _, Result};
+use because::Context;
 use pulldown_cmark::{Options, Parser};
 use syntect::parsing::SyntaxSet;
 
@@ -11,7 +11,9 @@ use crate::alloc::prelude::*;
 use crate::alloc::{BTreeMap, String};
 use crate::compile::Prelude;
 use crate::doc::markdown;
-use crate::doc::{Artifacts, Context, Function, Kind, Meta, Signature, Visitor};
+use crate::doc::{
+    Artifacts, Context as DocContext, Function, Kind, Message, Meta, Result, Signature, Visitor,
+};
 use crate::{hash, ItemBuf};
 
 pub(crate) fn build(
@@ -20,7 +22,7 @@ pub(crate) fn build(
     visitors: &[Visitor],
     extensions: bool,
 ) -> Result<()> {
-    let context = Context::new(Some(context), visitors);
+    let context = DocContext::new(Some(context), visitors);
 
     let mut acx = AutoCompleteCtx::new(&context, extensions);
 
@@ -34,7 +36,7 @@ pub(crate) fn build(
 }
 
 struct AutoCompleteCtx<'a> {
-    ctx: &'a Context<'a>,
+    ctx: &'a DocContext<'a>,
     extensions: bool,
     syntax_set: SyntaxSet,
     fixed: BTreeMap<ItemBuf, Meta<'a>>,
@@ -43,7 +45,7 @@ struct AutoCompleteCtx<'a> {
 }
 
 impl<'a> AutoCompleteCtx<'a> {
-    fn new(ctx: &'a Context, extensions: bool) -> AutoCompleteCtx<'a> {
+    fn new(ctx: &'a DocContext, extensions: bool) -> AutoCompleteCtx<'a> {
         AutoCompleteCtx {
             ctx,
             extensions,
@@ -250,7 +252,7 @@ impl<'a> AutoCompleteCtx<'a> {
             let mut iter = item.iter().rev();
             let mut value = iter
                 .next()
-                .context("No function name found for instance function")?
+                .context(Message::MissingFunctionName)?
                 .try_to_string()?;
             value.try_push_str(&Self::get_fn_param(&fnc)?)?;
 
@@ -354,8 +356,8 @@ impl<'a> AutoCompleteCtx<'a> {
     }
 
     fn write(&self, f: &mut Vec<u8>) -> Result<()> {
-        let completer =
-            super::embed::Assets::get("rune-completer.js").context("missing rune-completer.js")?;
+        let completer = super::embed::Assets::get("rune-completer.js")
+            .context(Message::Missing("rune-completer.js"))?;
 
         f.try_extend_from_slice(completer.data.as_ref())?;
         self.write_fixed(f)?;

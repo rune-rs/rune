@@ -1,6 +1,11 @@
 //! Helper to generate documentation from a context.
 
 #[cfg(feature = "cli")]
+mod error;
+#[cfg(feature = "cli")]
+pub(crate) use self::error::{Message, Result};
+
+#[cfg(feature = "cli")]
 mod context;
 #[cfg(feature = "cli")]
 pub(crate) use self::context::{Context, Function, Kind, Meta, Signature};
