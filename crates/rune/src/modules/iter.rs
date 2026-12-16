@@ -17,6 +17,15 @@ use crate::{docstring, Any, ContextError, Module, Params};
 /// Rune support for iterators.
 ///
 /// This module contains types and methods for working with iterators in Rune.
+///
+/// # Examples
+///
+/// ```rune
+/// use std::iter::once;
+///
+/// let iter = once(1).chain([2, 3]).map(|n| n * 2);
+/// assert_eq!(iter.collect::<Vec>(), [2, 4, 6]);
+/// ```
 #[rune::module(::std::iter)]
 pub fn module() -> Result<Module, ContextError> {
     let mut m = Module::from_meta(self::module__meta)?;
@@ -199,6 +208,15 @@ pub fn module() -> Result<Module, ContextError> {
 
         t.docs(docstring! {
             /// A trait for dealing with iterators.
+            ///
+            /// # Examples
+            ///
+            /// ```rune
+            /// let iter = [1, 2, 3].iter();
+            ///
+            /// assert_eq!(iter.next(), Some(1));
+            /// assert_eq!(iter.map(|n| n * 2).collect::<Vec>(), [4, 6]);
+            /// ```
         })?;
 
         t.handler(|cx| {
@@ -598,6 +616,23 @@ pub fn module() -> Result<Module, ContextError> {
             ops!(f64);
             Ok(())
         })?;
+
+        t.function("into_iter")?
+            .argument_types::<(Value,)>()?
+            .argument_names(["self"])?
+            .return_type::<Value>()?
+            .docs(docstring! {
+                /// Returns the iterator itself, so that it can be used where something
+                /// iterable is expected.
+                ///
+                /// # Examples
+                ///
+                /// ```rune
+                /// let iter = [1, 2, 3].iter().into_iter();
+                ///
+                /// assert_eq!(iter.collect::<Vec>(), [1, 2, 3]);
+                /// ```
+            })?;
 
         t.function("next")?
             .argument_types::<(Value,)>()?
@@ -1898,6 +1933,15 @@ fn empty() -> Empty {
     Empty
 }
 
+/// An iterator which produces no values, created by [`empty`].
+///
+/// # Examples
+///
+/// ```rune
+/// use std::iter::empty;
+///
+/// assert_eq!(empty().next(), None);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::iter)]
 struct Empty;
@@ -1934,6 +1978,15 @@ fn once(value: Value) -> Once {
     Once { value: Some(value) }
 }
 
+/// An iterator which produces a single value, created by [`once`].
+///
+/// # Examples
+///
+/// ```rune
+/// use std::iter::once;
+///
+/// assert_eq!(once(42).collect::<Vec>(), [42]);
+/// ```
 #[derive(Any)]
 #[rune(item = ::std::iter)]
 pub(crate) struct Once {
@@ -2002,6 +2055,14 @@ macro_rules! maybe {
     };
 }
 
+/// An iterator over two iterators in sequence, created by [`Iterator::chain`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = [1, 2].iter().chain([3, 4]);
+/// assert_eq!(iter.collect::<Vec>(), [1, 2, 3, 4]);
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter)]
 pub(crate) struct Chain {
@@ -2087,6 +2148,14 @@ impl Chain {
     }
 }
 
+/// An iterator yielding each value with its index, created by [`Iterator::enumerate`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = ['a', 'b'].iter().enumerate();
+/// assert_eq!(iter.collect::<Vec>(), [(0u64, 'a'), (1u64, 'b')]);
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter)]
 pub(crate) struct Enumerate {
@@ -2132,6 +2201,14 @@ impl Enumerate {
     }
 }
 
+/// An iterator over the values matching a predicate, created by [`Iterator::filter`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = (0..6).iter().filter(|n| n % 2 == 0);
+/// assert_eq!(iter.collect::<Vec>(), [0, 2, 4]);
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter)]
 pub(crate) struct Filter {
@@ -2174,6 +2251,14 @@ impl Filter {
     }
 }
 
+/// An iterator applying a function to each value, created by [`Iterator::map`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = [1, 2, 3].iter().map(|n| n * 10);
+/// assert_eq!(iter.collect::<Vec>(), [10, 20, 30]);
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter)]
 pub(crate) struct Map {
@@ -2225,6 +2310,14 @@ impl Map {
     }
 }
 
+/// An iterator which filters and maps at once, created by [`Iterator::filter_map`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = [1, 2, 3].iter().filter_map(|n| if n > 1 { Some(n * 10) } else { None });
+/// assert_eq!(iter.collect::<Vec>(), [20, 30]);
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter)]
 pub(crate) struct FilterMap {
@@ -2260,6 +2353,14 @@ impl FilterMap {
     }
 }
 
+/// An iterator flattening what a function returns for each value, created by [`Iterator::flat_map`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = [1, 3].iter().flat_map(|n| [n, n + 1]);
+/// assert_eq!(iter.collect::<Vec>(), [1, 2, 3, 4]);
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter)]
 pub(crate) struct FlatMap {
@@ -2338,6 +2439,15 @@ impl FlatMap {
     }
 }
 
+/// An iterator which can look at the next value without consuming it, created by [`Iterator::peekable`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = [1, 2].iter().peekable();
+/// assert_eq!(iter.peek(), Some(1));
+/// assert_eq!(iter.next(), Some(1));
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter, dismantle)]
 pub(crate) struct Peekable {
@@ -2447,6 +2557,14 @@ impl Peekable {
     }
 }
 
+/// An iterator over what remains after the first `n` values, created by [`Iterator::skip`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = [1, 2, 3].iter().skip(1);
+/// assert_eq!(iter.collect::<Vec>(), [2, 3]);
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter)]
 pub(crate) struct Skip {
@@ -2501,6 +2619,14 @@ impl Skip {
     }
 }
 
+/// An iterator over at most the first `n` values, created by [`Iterator::take`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = [1, 2, 3].iter().take(2);
+/// assert_eq!(iter.collect::<Vec>(), [1, 2]);
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter)]
 pub(crate) struct Take {
@@ -2565,6 +2691,14 @@ impl Take {
     }
 }
 
+/// An iterator in reverse order, created by [`DoubleEndedIterator::rev`].
+///
+/// # Examples
+///
+/// ```rune
+/// let iter = [1, 2, 3].iter().rev();
+/// assert_eq!(iter.collect::<Vec>(), [3, 2, 1]);
+/// ```
 #[derive(Any, Debug)]
 #[rune(item = ::std::iter)]
 pub(crate) struct Rev {
