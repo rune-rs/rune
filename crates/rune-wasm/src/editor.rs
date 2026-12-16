@@ -1,5 +1,6 @@
 //! The playground editor.
 
+use because::Context as _;
 use rune::ast::Spanned;
 use rune::highlight::{highlight, Class};
 use rune::syntax_tree;
@@ -9,6 +10,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{HtmlDocument, HtmlTextAreaElement, KeyboardEvent, MouseEvent, UrlSearchParams};
 use yew::prelude::*;
 
+use crate::error::{Message, Result};
 use crate::listing::Row;
 use crate::{compile_with, Config, WasmCompileResult, WasmDiagnosticKind};
 
@@ -64,7 +66,7 @@ impl Props {
         (source, prelude.join("\n"))
     }
 
-    fn config(&self, instructions: bool) -> anyhow::Result<Config> {
+    fn config(&self, instructions: bool) -> Result<Config> {
         let mut config = serde_json::json!({
             "budget": BUDGET,
             "options": self.options,
@@ -72,14 +74,15 @@ impl Props {
         });
 
         if let Some(extra) = &self.config {
-            let extra: serde_json::Map<String, serde_json::Value> = serde_json::from_str(extra)?;
+            let extra: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(extra).context(Message::ReadingConfig)?;
 
             if let Some(config) = config.as_object_mut() {
                 config.extend(extra);
             }
         }
 
-        Ok(serde_json::from_value(config)?)
+        serde_json::from_value(config).context(Message::ReadingConfig)
     }
 }
 

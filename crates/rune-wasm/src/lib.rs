@@ -30,7 +30,7 @@
 
 use std::fmt;
 
-use anyhow::{Context as _, Result};
+use because::Context as _;
 use gloo_utils::format::JsValueSerdeExt;
 use rune::ast::Spanned;
 use rune::compile::LinkerError;
@@ -45,12 +45,15 @@ use wasm_bindgen::prelude::*;
 
 mod app;
 pub mod editor;
+mod error;
 mod http;
 mod icons;
 mod listing;
 pub mod model;
 mod theme;
 mod time;
+
+use self::error::{Message, Result};
 
 #[derive(Default, Serialize)]
 struct WasmPosition {
@@ -175,17 +178,20 @@ async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<
     let instructions = (None, Vec::new());
     let budget = config.budget.unwrap_or(1_000_000);
 
-    let source = rune::Source::new("entry", input)?;
+    let source = rune::Source::new("entry", input).context(Message::AddingSource)?;
     let mut sources = rune::Sources::new();
-    let source_id = sources.insert(source)?;
+    let source_id = sources.insert(source).context(Message::AddingSource)?;
 
-    let context = setup_context(io)?;
-    let runtime = Arc::try_new(context.runtime()?)?;
+    let context = setup_context(io).context(Message::SettingUpContext)?;
+    let runtime = context.runtime().context(Message::SettingUpVm)?;
+    let runtime = Arc::try_new(runtime).context(Message::SettingUpVm)?;
 
-    let mut options = Options::from_default_env()?;
+    let mut options = Options::from_default_env().context(Message::ParsingOptions)?;
 
     for option in &config.options {
-        options.parse_option(option)?;
+        options
+            .parse_option(option)
+            .context(Message::ParsingOptions)?;
     }
 
     let mut d = rune::Diagnostics::new();
@@ -270,11 +276,11 @@ async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<
 
     if !config.suppress_text_warnings {
         d.emit(&mut writer, &sources)
-            .context("Emitting to buffer should never fail")?;
+            .context(Message::EmittingDiagnostics)?;
     }
 
     let unit = match result {
-        Ok(unit) => Arc::try_new(unit)?,
+        Ok(unit) => Arc::try_new(unit).context(Message::SettingUpVm)?,
         Err(error) => {
             return Ok(WasmCompileResult::from_error(
                 io,
@@ -290,7 +296,7 @@ async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<
         let mut out = termcolor::Buffer::no_color();
         unit.emit_instructions(&mut out, &sources, true)
             .expect("dumping to string shouldn't fail");
-        let text = diagnostics_output(out).context("Converting instructions to UTF-8")?;
+        let text = diagnostics_output(out).context(Message::ConvertingInstructions)?;
         let rows = listing::rows(&unit, source_id, &text);
         (Some(text), rows)
     } else {
@@ -304,7 +310,7 @@ async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<
         Err(error) => {
             error
                 .emit(&mut writer, &sources)
-                .context("Emitting to buffer should never fail")?;
+                .context(Message::EmittingDiagnostics)?;
 
             return Ok(WasmCompileResult::from_error(
                 io,
@@ -352,7 +358,7 @@ async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<
 
             error
                 .emit(&mut writer, &sources)
-                .context("Emitting to buffer should never fail")?;
+                .context(Message::EmittingDiagnostics)?;
 
             return Ok(WasmCompileResult::from_error(
                 io,
@@ -392,15 +398,19 @@ async fn compile_with(input: String, config: Result<Config>) -> WasmCompileResul
 
     match result {
         Ok(result) => result,
-        Err(error) => {
-            WasmCompileResult::from_error(&io, error, None, Vec::new(), (None, Vec::new()))
-        }
+        Err(error) => WasmCompileResult::from_error(
+            &io,
+            error.playground_text(),
+            None,
+            Vec::new(),
+            (None, Vec::new()),
+        ),
     }
 }
 
 #[wasm_bindgen]
 pub async fn compile(input: String, config: JsValue) -> JsValue {
-    let config = JsValueSerdeExt::into_serde(&config).map_err(anyhow::Error::from);
+    let config = JsValueSerdeExt::into_serde(&config).context(Message::ReadingConfig);
     let result = compile_with(input, config).await;
 
     <JsValue as JsValueSerdeExt>::from_serde(&result).unwrap()

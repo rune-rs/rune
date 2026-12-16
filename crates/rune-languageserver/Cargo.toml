@@ -14,12 +14,12 @@ categories = ["parser-implementations"]
 
 [dependencies]
 tokio = { version = "1.28.1", features = ["full"] }
-anyhow = "1.0.71"
 tracing = "0.1.37"
 tracing-subscriber = { version = "0.3.17", features = ["env-filter"] }
 
 rune = { version = "0.15.0", path = "../rune", features = ["languageserver", "tracing"] }
 rune-modules = { version = "0.15.0", path = "../rune-modules", features = ["full"] }
+because = "0.2.2"
 
 [build-dependencies]
-anyhow = "1.0.71"
+because = "0.2.2"
