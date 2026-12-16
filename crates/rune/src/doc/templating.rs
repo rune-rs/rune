@@ -4,7 +4,7 @@ use crate::alloc::borrow::Cow;
 use crate::alloc::prelude::*;
 use crate::alloc::{self, HashMap, String};
 use crate::doc::Result;
-use crate::std::sync::Mutex;
+use crate::std::sync::{Mutex, MutexGuard};
 
 use handlebars::{
     Context, Handlebars, Helper, HelperDef, HelperResult, Output, RenderContext, Renderable,
@@ -41,11 +41,17 @@ pub(crate) struct Paths {
 impl Paths {
     /// Insert a path redirect.
     pub(crate) fn insert(&self, from: &str, to: &str) -> alloc::Result<()> {
-        self.inner
-            .lock()
-            .unwrap()
+        self.lock()
             .try_insert(from.try_to_owned()?, to.try_to_owned()?)?;
         Ok(())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        // Poisoning is recovered from since the map is only ever inserted into
+        // or read, so a panic elsewhere cannot leave it half updated.
+        self.inner
+            .lock()
+            .unwrap_or_else(crate::std::sync::PoisonError::into_inner)
     }
 }
 
@@ -104,9 +110,38 @@ fn path(paths: Paths) -> impl HelperDef + Send + Sync + 'static {
           out: &mut dyn Output|
           -> HelperResult {
         let param = h.param(0).and_then(|v| v.value().as_str()).unwrap_or("");
-        let inner = paths.inner.lock().unwrap();
+        let inner = paths.lock();
         let path = inner.get(param).map(String::as_str).unwrap_or(param);
         out.write(path)?;
+        Ok(())
+    }
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use super::{Paths, Result, Templating};
+
+    use crate::alloc::borrow::Cow;
+
+    /// A panic while the redirects are locked poisons them, which must not turn
+    /// every later insert and render into a second panic.
+    #[test]
+    fn poisoned_redirects_are_still_usable() -> Result<()> {
+        let paths = Paths::default();
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = paths.lock();
+            panic!("poison the redirects");
+        }));
+
+        assert!(result.is_err());
+        assert!(paths.inner.is_poisoned());
+
+        paths.insert("from", "to")?;
+
+        let templating = Templating::new(None::<(&str, Cow<'_, str>)>, paths)?;
+        let template = templating.compile("{{path \"from\"}}")?;
+        assert_eq!(template.render(&())?, "to");
         Ok(())
     }
 }
