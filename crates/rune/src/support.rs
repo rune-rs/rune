@@ -177,6 +177,14 @@ pub enum Message {
     /// Performing I/O.
     #[message("Performing I/O")]
     PerformingIo,
+    #[cfg(feature = "workspace")]
+    /// Finding entry points.
+    #[message("Finding entry points")]
+    FindingEntryPoints,
+    #[cfg(feature = "languageserver")]
+    /// Running the language server.
+    #[message("Running the language server")]
+    LanguageServer,
     #[cfg(feature = "emit")]
     /// Emitting diagnostics.
     #[message("Emitting diagnostics")]
@@ -208,6 +216,10 @@ enum Source {
     AllocFromUtf8(alloc::string::FromUtf8Error),
     #[cfg(feature = "std")]
     Io(std::io::Error),
+    #[cfg(feature = "workspace")]
+    Find(crate::workspace::FindError),
+    #[cfg(feature = "languageserver")]
+    LanguageServer(crate::languageserver::Error),
     #[cfg(feature = "emit")]
     Emit(crate::diagnostics::EmitError),
     #[cfg(test)]
@@ -252,6 +264,10 @@ from! {
     alloc::string::FromUtf8Error => AllocFromUtf8, DecodingUtf8;
     #[cfg(feature = "std")]
     std::io::Error => Io, PerformingIo;
+    #[cfg(feature = "workspace")]
+    crate::workspace::FindError => Find, FindingEntryPoints;
+    #[cfg(feature = "languageserver")]
+    crate::languageserver::Error => LanguageServer, LanguageServer;
     #[cfg(feature = "emit")]
     crate::diagnostics::EmitError => Emit, EmittingDiagnostics;
     #[cfg(test)]

@@ -22,6 +22,9 @@ mod error;
 pub use self::error::WorkspaceError;
 pub(crate) use self::error::WorkspaceErrorKind;
 
+mod find_error;
+pub use self::find_error::FindError;
+
 mod manifest;
 pub use self::manifest::{
     Dependency, Found, FoundKind, FoundPackage, Loader as ManifestLoader, Manifest, Package,

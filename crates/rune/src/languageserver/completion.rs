@@ -1,6 +1,5 @@
 use std::borrow::ToOwned;
 
-use anyhow::Result;
 use lsp::CompletionItem;
 use lsp::CompletionItemKind;
 use lsp::CompletionItemLabelDetails;
@@ -15,6 +14,7 @@ use crate::alloc::prelude::*;
 use crate::alloc::{String, Vec};
 use crate::compile::meta;
 use crate::doc::Visitor;
+use crate::languageserver::error::Result;
 use crate::runtime::debug::DebugArgs;
 use crate::{Context, Hash, Unit};
 

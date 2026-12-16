@@ -3,7 +3,6 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Result};
 use relative_path::{RelativePath, RelativePathBuf};
 use semver::Version;
 use serde::de::IntoDeserializer;
@@ -17,7 +16,7 @@ use crate::ast::{Span, Spanned};
 use crate::source::is_declaration_name;
 use crate::workspace::spanned_value::{Array, SpannedValue, Table, Value};
 use crate::workspace::{
-    glob, Diagnostics, SourceLoader, WorkspaceError, WorkspaceErrorKind, MANIFEST_FILE,
+    glob, Diagnostics, FindError, SourceLoader, WorkspaceError, WorkspaceErrorKind, MANIFEST_FILE,
 };
 use crate::{SourceId, Sources};
 
@@ -127,7 +126,7 @@ impl Manifest {
         &self,
         filter: WorkspaceFilter<'_>,
         kind: FoundKind,
-    ) -> Result<Vec<FoundPackage<'_>>> {
+    ) -> Result<Vec<FoundPackage<'_>>, FindError> {
         let mut output = Vec::new();
 
         for package in self.packages.iter() {
@@ -140,7 +139,10 @@ impl Manifest {
     }
 
     /// Find every single entrypoint available.
-    pub fn find_all(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<FoundPackage<'_>>> {
+    pub fn find_all(
+        &self,
+        filter: WorkspaceFilter<'_>,
+    ) -> Result<Vec<FoundPackage<'_>>, FindError> {
         let mut output = Vec::new();
         for kind in FoundKind::all() {
             output.try_extend(self.find_by_kind(filter, kind)?)?;
@@ -198,12 +200,16 @@ impl Package {
         }
     }
 
-    fn find_by_kind(&self, filter: WorkspaceFilter<'_>, kind: FoundKind) -> Result<Vec<Found>> {
+    fn find_by_kind(
+        &self,
+        filter: WorkspaceFilter<'_>,
+        kind: FoundKind,
+    ) -> Result<Vec<Found>, FindError> {
         match kind {
             FoundKind::Binary => self.find_bins(filter),
             FoundKind::Library => self
                 .find_lib(filter)
-                .and_then(|lib| lib.into_iter().try_collect().map_err(anyhow::Error::from)),
+                .and_then(|lib| lib.into_iter().try_collect().map_err(FindError::from)),
             FoundKind::Test => self.find_tests(filter),
             FoundKind::Bench => self.find_benches(filter),
             FoundKind::Example => self.find_examples(filter),
@@ -211,7 +217,7 @@ impl Package {
     }
 
     /// Find every single entrypoint available.
-    pub fn find_all(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>> {
+    pub fn find_all(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>, FindError> {
         let mut output = Vec::new();
         for kind in FoundKind::all() {
             output.try_extend(self.find_by_kind(filter, kind)?)?;
@@ -220,7 +226,7 @@ impl Package {
     }
 
     /// Find all binaries matching the given name in the package.
-    pub fn find_bins(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>> {
+    pub fn find_bins(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>, FindError> {
         if !self.auto_find(FoundKind::Binary) {
             return Ok(Vec::new());
         }
@@ -259,7 +265,7 @@ impl Package {
     }
 
     /// Find a library entry point matching the given name in the package, if one exists.
-    pub fn find_lib(&self, filter: WorkspaceFilter<'_>) -> Result<Option<Found>> {
+    pub fn find_lib(&self, filter: WorkspaceFilter<'_>) -> Result<Option<Found>, FindError> {
         if !self.auto_find(FoundKind::Library) {
             return Ok(None);
         }
@@ -293,7 +299,7 @@ impl Package {
         filter: WorkspaceFilter<'_>,
         kind: FoundKind,
         directory: &str,
-    ) -> Result<Vec<Found>> {
+    ) -> Result<Vec<Found>, FindError> {
         if !self.auto_find(kind) {
             return Ok(Vec::new());
         }
@@ -319,17 +325,17 @@ impl Package {
     }
 
     /// Find all tests associated with the given base name.
-    pub fn find_tests(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>> {
+    pub fn find_tests(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>, FindError> {
         self.find_in_directory(filter, FoundKind::Test, "tests")
     }
 
     /// Find all examples matching the given name in the package.
-    pub fn find_examples(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>> {
+    pub fn find_examples(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>, FindError> {
         self.find_in_directory(filter, FoundKind::Example, "examples")
     }
 
     /// Find all benches matching the given name in the workspace.
-    pub fn find_benches(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>> {
+    pub fn find_benches(&self, filter: WorkspaceFilter<'_>) -> Result<Vec<Found>, FindError> {
         self.find_in_directory(filter, FoundKind::Bench, "benches")
     }
 }
@@ -370,7 +376,7 @@ impl<'a> Loader<'a> {
 
     /// Parse the current source as a table, along with the directory it is
     /// in if it has a path.
-    fn parse(&mut self) -> Result<Option<(Table, Option<PathBuf>)>> {
+    fn parse(&mut self) -> alloc::Result<Option<(Table, Option<PathBuf>)>> {
         let Some(source) = self.sources.get(self.id) else {
             self.fatal(WorkspaceError::new(
                 Span::empty(),
@@ -405,7 +411,7 @@ impl<'a> Loader<'a> {
     }
 
     /// Load a manifest.
-    pub(crate) fn load_manifest(&mut self) -> Result<()> {
+    pub(crate) fn load_manifest(&mut self) -> alloc::Result<()> {
         let Some((mut table, root)) = self.parse()? else {
             return Ok(());
         };
@@ -500,7 +506,7 @@ impl<'a> Loader<'a> {
         &mut self,
         table: &mut Table,
         root: &Path,
-    ) -> Result<Option<Vec<(Span, PathBuf)>>> {
+    ) -> alloc::Result<Option<Vec<(Span, PathBuf)>>> {
         let Some(members) = table.remove("members") else {
             return Ok(None);
         };
@@ -537,7 +543,7 @@ impl<'a> Loader<'a> {
         span: Span,
         member: &RelativePath,
         root: &Path,
-    ) -> Result<()> {
+    ) -> alloc::Result<()> {
         let glob = glob::Glob::new(root, member)?;
 
         for m in glob.matcher()? {
@@ -581,7 +587,7 @@ impl<'a> Loader<'a> {
     }
 
     /// Try to load the given path as a member in the current manifest.
-    fn load_member(&mut self, span: Span, path: &Path) -> Result<()> {
+    fn load_member(&mut self, span: Span, path: &Path) -> alloc::Result<()> {
         let source = match self.source_loader.load(span, path) {
             Ok(source) => source,
             Err(error) => {
@@ -603,7 +609,7 @@ impl<'a> Loader<'a> {
         &mut self,
         value: SpannedValue,
         root: &Path,
-    ) -> Result<(Vec<Dependency>, Vec<PathBuf>)> {
+    ) -> alloc::Result<(Vec<Dependency>, Vec<PathBuf>)> {
         let mut dependencies = Vec::new();
         let mut declarations = Vec::new();
 
@@ -709,7 +715,12 @@ impl<'a> Loader<'a> {
     /// Load the dependency whose manifest is at `path` and whose root is
     /// `root`, returning the declaration sources it brings: its own and those
     /// of its dependencies.
-    fn load_dependency(&mut self, span: Span, path: &Path, root: &Path) -> Result<Vec<PathBuf>> {
+    fn load_dependency(
+        &mut self,
+        span: Span,
+        path: &Path,
+        root: &Path,
+    ) -> alloc::Result<Vec<PathBuf>> {
         let source = match self.source_loader.load(span, path) {
             Ok(source) => source,
             Err(error) => {
@@ -725,7 +736,7 @@ impl<'a> Loader<'a> {
         result
     }
 
-    fn load_dependency_manifest(&mut self, root: &Path) -> Result<Vec<PathBuf>> {
+    fn load_dependency_manifest(&mut self, root: &Path) -> alloc::Result<Vec<PathBuf>> {
         let Some((mut table, _)) = self.parse()? else {
             return Ok(Vec::new());
         };
@@ -769,7 +780,7 @@ impl<'a> Loader<'a> {
 
     /// The declaration sources in the package rooted at `root`, reporting a
     /// directory which cannot be read as a manifest diagnostic.
-    fn find_declarations(&mut self, root: &Path) -> Result<Vec<PathBuf>> {
+    fn find_declarations(&mut self, root: &Path) -> alloc::Result<Vec<PathBuf>> {
         // A manifest loaded as `Rune.toml` has an empty directory, which is
         // the current one.
         let dir = if root.as_os_str().is_empty() {
@@ -910,7 +921,7 @@ where
 }
 
 /// Find binary entry points in the given directory
-fn find_binary_entry_points(path: &Path) -> Result<Vec<(PathBuf, String)>> {
+fn find_binary_entry_points(path: &Path) -> Result<Vec<(PathBuf, String)>, FindError> {
     let mut entry_points = Vec::new();
 
     for entry in path.read_dir()? {
@@ -927,7 +938,7 @@ fn find_binary_entry_points(path: &Path) -> Result<Vec<(PathBuf, String)>> {
                 entry
                     .path()
                     .file_stem()
-                    .ok_or_else(|| anyhow!("failed to find file stem for {:?}", entry.path()))?
+                    .ok_or_else(|| FindError::missing_file_stem(entry.path()))?
                     .to_string_lossy()
                     .try_to_owned()?,
             ))?;
@@ -939,12 +950,7 @@ fn find_binary_entry_points(path: &Path) -> Result<Vec<(PathBuf, String)>> {
                     entry
                         .path()
                         .file_name()
-                        .ok_or_else(|| {
-                            anyhow!(
-                                "failed to find trailing directory name for {:?}",
-                                entry.path()
-                            )
-                        })?
+                        .ok_or_else(|| FindError::missing_directory_name(entry.path()))?
                         .to_string_lossy()
                         .try_to_owned()?,
                 ))?;

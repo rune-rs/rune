@@ -1,7 +1,7 @@
 use super::Fragment;
 #[cfg(not(miri))]
 use super::Glob;
-use anyhow::Result;
+type Result<T> = core::result::Result<T, rust_alloc::boxed::Box<dyn core::error::Error>>;
 
 #[test]
 fn test_fragment() -> Result<()> {

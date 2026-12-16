@@ -13,11 +13,12 @@ mod cargo;
 mod completion;
 mod connection;
 pub mod envelope;
+mod error;
 mod fs;
 mod state;
 mod url;
 
-use anyhow::Context as _;
+use because::Context as _;
 use lsp::notification::Notification;
 use lsp::request::Request;
 use serde::Deserialize;
@@ -31,10 +32,12 @@ use crate::languageserver::envelope::Code;
 use crate::languageserver::state::State;
 use crate::workspace::MANIFEST_FILE;
 use crate::{Context, Options};
-use anyhow::Result;
 
 use self::connection::Input;
+use self::error::{Message, Result};
 use self::state::StateEncoding;
+
+pub use self::error::Error;
 
 /// Construct a new empty builder without any configured I/O.
 ///
@@ -59,7 +62,7 @@ use self::state::StateEncoding;
 ///     .with_stdio()
 ///     .build()?;
 ///
-/// # Ok::<_, Box<dyn std::error::Error>>(())
+/// # Ok::<_, rune::support::Error>(())
 /// ```
 pub fn builder() -> Builder<Unset, Unset> {
     Builder {
@@ -232,11 +235,11 @@ where
                     rebuild.set(rebuild_notify.notified());
                 },
                 len = self.output.write(state.out.readable()), if !state.out.is_empty() => {
-                    let len = len.context("writing output")?;
+                    let len = len.context(Message::WritingOutput)?;
                     state.out.advance(len);
 
                     if state.out.is_empty() {
-                        self.output.flush().await.context("flushing output")?;
+                        self.output.flush().await.context(Message::FlushingOutput)?;
                     }
                 },
                 frame = input.next(&mut content) => {
@@ -289,7 +292,7 @@ where
                                                 state.out.error(
                                                     incoming.id,
                                                     Code::InternalError,
-                                                    try_format!("{}: {error}", <$req_ty>::METHOD),
+                                                    try_format!("{}: {error:#}", <$req_ty>::METHOD),
                                                     None::<()>,
                                                 )?;
                                             }
@@ -298,7 +301,7 @@ where
                                             state.out.error(
                                                 incoming.id,
                                                 Code::InvalidParams,
-                                                try_format!("{}: {error}", <$req_ty>::METHOD),
+                                                try_format!("{}: {error:#}", <$req_ty>::METHOD),
                                                 None::<()>,
                                             )?;
                                         }
@@ -315,7 +318,7 @@ where
                                     if let Err(error) = result {
                                         state.out.log(
                                             lsp::MessageType::WARNING,
-                                            format_args!("{}: {error}", <$notif_ty>::METHOD),
+                                            format_args!("{}: {error:#}", <$notif_ty>::METHOD),
                                         )?;
                                     }
                                 })*
@@ -614,7 +617,7 @@ fn did_change_text_document(
         s.out.log(
             lsp::MessageType::WARNING,
             format_args!(
-                "{}: a change could not be applied: {error}",
+                "{}: a change could not be applied: {error:#}",
                 params.text_document.uri.as_str()
             ),
         )?;

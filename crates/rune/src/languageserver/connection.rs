@@ -1,11 +1,12 @@
 use core::fmt;
 use core::str;
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use because::Context as _;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, BufReader};
 
 use crate::alloc::prelude::*;
 use crate::languageserver::envelope;
+use crate::languageserver::error::{Message, Result};
 
 enum State {
     /// Initial state, before header has been received.
@@ -45,7 +46,7 @@ where
 
                     let len = match headers.content_length {
                         Some(length) => length as usize,
-                        None => bail!("Missing content-length in header"),
+                        None => return Err(Message::MissingContentLength.into()),
                     };
 
                     buf.resize(len, 0u8);
@@ -231,7 +232,7 @@ impl Headers {
     pub(super) async fn read<S>(
         buf: &mut rust_alloc::vec::Vec<u8>,
         reader: &mut S,
-    ) -> anyhow::Result<Option<Self>>
+    ) -> Result<Option<Self>>
     where
         S: ?Sized + Unpin + AsyncBufRead,
     {
@@ -251,7 +252,7 @@ impl Headers {
             debug_assert_eq!(len, buf.len());
 
             let line = buf.get(..len).unwrap_or_default();
-            let line = str::from_utf8(line).context("decoding line")?;
+            let line = str::from_utf8(line).context(Message::DecodingLine)?;
             let line = line.trim();
 
             if line.is_empty() {
@@ -259,7 +260,7 @@ impl Headers {
             }
 
             let Some((key, value)) = line.split_once(':') else {
-                return Err(anyhow!("bad header"));
+                return Err(Message::BadHeader.into());
             };
 
             let key = key.trim();
@@ -272,7 +273,9 @@ impl Headers {
                             headers.content_type = Some(ContentType::JsonRPC);
                         }
                         value => {
-                            return Err(anyhow!("Unsupported content-type `{value}`"));
+                            return Err(
+                                Message::UnsupportedContentType(value.try_to_owned()?).into()
+                            );
                         }
                     }
 
@@ -281,16 +284,20 @@ impl Headers {
                 }
 
                 if key.eq_ignore_ascii_case("content-length") {
-                    let value = value
-                        .parse::<u32>()
-                        .map_err(|e| anyhow!("bad content-length: {}: {}", value, e))?;
+                    let value = match value.parse::<u32>() {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let value = value.try_to_owned()?;
+                            return Err(error).context(Message::BadContentLength(value));
+                        }
+                    };
 
                     headers.content_length = Some(value);
                     any = true;
                     break 'done;
                 };
 
-                bail!("Unsupported header `{key}`");
+                return Err(Message::UnsupportedHeader(key.try_to_owned()?).into());
             }
 
             buf.clear();
