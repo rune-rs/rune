@@ -12,6 +12,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+#### `Command::status` and `Command::output`
+
+The `process` module has `Command::status`, which runs a command and returns
+its exit status, and `Command::output`, which also collects what it wrote to
+stdout and stderr.
+
 #### Standard library docs cross-references
 
 The standard library documentation links to the types it mentions (`Option`,

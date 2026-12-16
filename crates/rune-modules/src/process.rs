@@ -23,9 +23,11 @@
 //! ```rust,ignore
 //! use process::Command;
 //!
-//! fn main() {
+//! pub async fn main() {
 //!     let command = Command::new("ls");
-//!     command.run().await;
+//!     let status = command.status().await?;
+//!     println!("{status}");
+//!     Ok(())
 //! }
 //! ```
 
@@ -80,6 +82,8 @@ pub fn module(_stdio: bool) -> Result<Module, ContextError> {
     m.function_meta(Command::stderr__meta)?;
     m.function_meta(Command::kill_on_drop__meta)?;
     m.function_meta(Command::spawn__meta)?;
+    m.function_meta(Command::status__meta)?;
+    m.function_meta(Command::output__meta)?;
 
     m.ty::<Child>()?;
     m.function_meta(Child::debug_fmt__meta)?;
@@ -125,7 +129,8 @@ pub fn module(_stdio: bool) -> Result<Module, ContextError> {
 /// This structure mimics the API of [`std::process::Command`] found in the
 /// standard library, but replaces functions that create a process with an
 /// asynchronous variant. The main provided asynchronous functions are
-/// [spawn](Command::spawn), `status`, and `output`.
+/// [spawn](Command::spawn), [status](Command::status), and
+/// [output](Command::output).
 ///
 /// `Command` uses asynchronous versions of some `std` types (for example
 /// [`Child`]).
@@ -157,8 +162,8 @@ impl Command {
     /// * No arguments to the program
     /// * Inherit the current process's environment
     /// * Inherit the current process's working directory
-    /// * Inherit stdin/stdout/stderr for `spawn` or `status`, but create pipes
-    ///   for `output`
+    /// * Inherit stdin/stdout/stderr, except that `output` captures stdout and
+    ///   stderr through pipes
     ///
     /// Builder methods are provided to change these defaults and otherwise
     /// configure the process.
@@ -306,8 +311,8 @@ impl Command {
     /// Sets configuration for the child process's standard output (stdout)
     /// handle.
     ///
-    /// Defaults to [`inherit`] when used with `spawn` or `status`, and defaults
-    /// to [`piped`] when used with `output`.
+    /// Defaults to [`inherit`] when used with `spawn` or `status`. When used
+    /// with `output` it is always [`piped`].
     ///
     /// [`inherit`]: process::Stdio::inherit
     /// [`piped`]: process::Stdio::piped
@@ -322,7 +327,7 @@ impl Command {
     /// let command = Command::new("ls");
     /// command.stdout(Stdio::null());
     ///
-    /// let output = command.output().await?;
+    /// let status = command.status().await?;
     /// ```
     #[rune::function(keep, instance)]
     fn stdout(&mut self, stdio: Stdio) {
@@ -332,8 +337,8 @@ impl Command {
     /// Sets configuration for the child process's standard error (stderr)
     /// handle.
     ///
-    /// Defaults to [`inherit`] when used with `spawn` or `status`, and defaults
-    /// to [`piped`] when used with `output`.
+    /// Defaults to [`inherit`] when used with `spawn` or `status`. When used
+    /// with `output` it is always [`piped`].
     ///
     /// [`inherit`]: process::Stdio::inherit
     /// [`piped`]: process::Stdio::piped
@@ -348,7 +353,7 @@ impl Command {
     /// let command = Command::new("ls");
     /// command.stderr(Stdio::null());
     ///
-    /// let output = command.output().await?;
+    /// let status = command.status().await?;
     /// ```
     #[rune::function(keep, instance)]
     fn stderr(&mut self, stdio: Stdio) {
@@ -471,6 +476,48 @@ impl Command {
         })
     }
 
+    /// Executes the command as a child process, waiting for it to finish and
+    /// returning its exit status.
+    ///
+    /// By default, stdin, stdout and stderr are inherited from the parent. Any
+    /// pipes to the child are closed before waiting for it.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::Command;
+    ///
+    /// let command = Command::new("ls");
+    /// let status = command.status().await?;
+    /// println!("{status}");
+    /// ```
+    #[rune::function(keep, instance, path = Self::status)]
+    async fn status(mut this: Mut<Self>) -> io::Result<ExitStatus> {
+        let inner = this.inner.status().await?;
+        Ok(ExitStatus { inner })
+    }
+
+    /// Executes the command as a child process, waiting for it to finish and
+    /// collecting all of its output.
+    ///
+    /// Stdout and stderr are always captured, even if they have been configured
+    /// to be something else.
+    ///
+    /// # Examples
+    ///
+    /// ```rune,no_run
+    /// use process::Command;
+    ///
+    /// let command = Command::new("ls");
+    /// let output = command.output().await?;
+    /// println!("Read {} bytes", output.stdout.len());
+    /// ```
+    #[rune::function(keep, instance, path = Self::output)]
+    async fn output(mut this: Mut<Self>) -> alloc::Result<io::Result<Output>> {
+        let output = nested_try!(this.inner.output().await);
+        Ok(Ok(Output::from_std(output)?))
+    }
+
     #[rune::function(keep, protocol = DEBUG_FMT)]
     fn debug_fmt(&self, f: &mut Formatter) -> alloc::Result<()> {
         write!(f, "{self:?}")
@@ -512,7 +559,12 @@ impl Child {
     /// might find it helpful to do:
     ///
     /// ```rune,no_run
-    /// # let child = #{};
+    /// use process::{Command, Stdio};
+    ///
+    /// let command = Command::new("cat");
+    /// command.stdin(Stdio::piped());
+    ///
+    /// let child = command.spawn()?;
     /// let stdin = child.stdin()?;
     /// ```
     #[rune::function(keep, instance)]
@@ -525,8 +577,13 @@ impl Child {
     /// has been captured. You might find it helpful to do
     ///
     /// ```rune,no_run
-    /// # let child = #{};
-    /// let stdout = child.stdout.take()?;
+    /// use process::{Command, Stdio};
+    ///
+    /// let command = Command::new("ls");
+    /// command.stdout(Stdio::piped());
+    ///
+    /// let child = command.spawn()?;
+    /// let stdout = child.stdout()?;
     /// ```
     ///
     /// to avoid partially moving the `child` and thus blocking yourself from
@@ -541,7 +598,12 @@ impl Child {
     /// has been captured. You might find it helpful to do
     ///
     /// ```rune,no_run
-    /// # let child = #{};
+    /// use process::{Command, Stdio};
+    ///
+    /// let command = Command::new("ls");
+    /// command.stderr(Stdio::piped());
+    ///
+    /// let child = command.spawn()?;
     /// let stderr = child.stderr()?;
     /// ```
     ///
@@ -606,26 +668,30 @@ impl Child {
     ///
     /// This is equivalent to sending a `SIGKILL` on unix platforms.
     ///
-    /// If the child has to be killed remotely, it is possible to do it using a
-    /// combination of the select! macro and a `oneshot` channel. In the
-    /// following example, the child will run until completion unless a message
-    /// is sent on the `oneshot` channel. If that happens, the child is killed
-    /// immediately using the `.kill()` method.
+    /// To kill the child when something else happens first, `select` over that
+    /// and [`wait`]. The pending `wait` holds on to the child, so call `kill`
+    /// after the `select` rather than inside of one of its branches.
+    ///
+    /// [`wait`]: method@Self::wait
     ///
     /// ```rune,no_run
     /// use process::Command;
-    /// # async fn wait_for_something() {}
     ///
-    /// let child = Command::new("sleep");
-    /// child.arg("1");
+    /// async fn wait_for_something() {}
     ///
-    /// let child = child.spawn();
+    /// let command = Command::new("sleep");
+    /// command.arg("1");
     ///
-    /// let recv = wait_for_something();
+    /// let child = command.spawn()?;
+    /// let something = wait_for_something();
     ///
-    /// select {
-    ///     _ = child.wait() => {}
-    ///     _ = recv => child.kill().await.expect("kill failed"),
+    /// let exited = select {
+    ///     _ = child.wait() => true,
+    ///     _ = something => false,
+    /// };
+    ///
+    /// if !exited {
+    ///     child.kill().await?;
     /// }
     /// ```
     #[rune::function(keep, instance, path = Self::kill)]
@@ -643,7 +709,10 @@ impl Child {
     /// the parent waits for the child to exit.
     ///
     /// If the caller wishes to explicitly control when the child's stdin
-    /// handle is closed, they may `.take()` it before calling `.wait()`:
+    /// handle is closed, they may take it with [`stdin`] and drop it before
+    /// calling `wait`:
+    ///
+    /// [`stdin`]: method@Self::stdin
     ///
     /// # Cancel safety
     ///
@@ -658,6 +727,8 @@ impl Child {
     /// let child = child.spawn()?;
     ///
     /// let stdin = child.stdin()?;
+    /// // Close the pipe, so that `cat` sees the end of its input.
+    /// drop(stdin);
     ///
     /// // wait for the process to complete
     /// let _ = child.wait().await?;
@@ -700,14 +771,7 @@ impl Child {
     #[rune::function(keep, instance)]
     async fn wait_with_output(self) -> alloc::Result<io::Result<Output>> {
         let output = nested_try!(self.inner.wait_with_output().await);
-
-        Ok(Ok(Output {
-            status: ExitStatus {
-                inner: output.status,
-            },
-            stdout: Value::new(Bytes::from_vec(Vec::try_from(output.stdout)?))?,
-            stderr: Value::new(Bytes::from_vec(Vec::try_from(output.stderr)?))?,
-        }))
+        Ok(Ok(Output::from_std(output)?))
     }
 
     #[rune::function(keep, protocol = DEBUG_FMT)]
@@ -718,9 +782,10 @@ impl Child {
 
 /// The output of a finished process.
 ///
-/// This is returned in a Result by either the `output` method of a
+/// This is returned in a Result by either the [`output`] method of a
 /// [`Command`], or the [`wait_with_output`] method of a [`Child`] process.
 ///
+/// [`output`]: Command::output
 /// [`wait_with_output`]: Child::wait_with_output
 ///
 /// # Examples
@@ -753,6 +818,16 @@ struct Output {
 }
 
 impl Output {
+    fn from_std(output: std::process::Output) -> alloc::Result<Self> {
+        Ok(Self {
+            status: ExitStatus {
+                inner: output.status,
+            },
+            stdout: Value::new(Bytes::from_vec(Vec::try_from(output.stdout)?))?,
+            stderr: Value::new(Bytes::from_vec(Vec::try_from(output.stderr)?))?,
+        })
+    }
+
     #[rune::function(keep, protocol = DEBUG_FMT)]
     fn debug_fmt(&self, f: &mut Formatter) -> alloc::Result<()> {
         write!(f, "{self:?}")
@@ -790,7 +865,7 @@ impl ExitStatus {
     /// let command = Command::new("mkdir");
     /// command.arg("projects");
     ///
-    /// let status = command.status()?;
+    /// let status = command.status().await?;
     ///
     /// if status.success() {
     ///     println!("'projects/' directory created");

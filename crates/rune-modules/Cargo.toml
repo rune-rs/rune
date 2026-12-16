@@ -65,5 +65,8 @@ features = [
     "json",
 ]
 
+[dev-dependencies]
+tokio = { version = "1.28.1", features = ["macros", "rt"] }
+
 [package.metadata.docs.rs]
 all-features = true
