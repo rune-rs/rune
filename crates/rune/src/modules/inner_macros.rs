@@ -4,7 +4,7 @@ macro_rules! unsigned {
     };
 
     ($m:ident, $ty:ty, $n:expr) => {
-        $m.function("parse", parse).build()?;
+        $m.function_meta(parse)?;
         $m.function_meta(to_float)?;
 
         $m.function_meta(max__meta)?;
@@ -134,6 +134,7 @@ macro_rules! unsigned_fns {
         /// ```rune
         #[doc = concat!(" assert_eq!(", $n, "::parse(\"10\")?, 10", $n, ");")]
         /// ```
+        #[rune::function]
         fn parse(s: &str) -> Result<$ty, ParseIntError> {
             str::parse::<$ty>(s)
         }

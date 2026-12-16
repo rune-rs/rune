@@ -24,6 +24,14 @@ use super::{
 };
 
 /// A vector of bytes.
+///
+/// # Examples
+///
+/// ```rune
+/// let bytes = b"abc";
+/// bytes.push(b'd');
+/// assert_eq!(bytes, b"abcd");
+/// ```
 #[derive(Any, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02, transparent))]
 #[rune(item = ::std::bytes)]

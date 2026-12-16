@@ -16,18 +16,58 @@ pub fn module() -> Result<Module, ContextError> {
 
     module.ty::<bool>()?.docs(docstring! {
         /// The primitive boolean type.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// let a = true;
+        /// assert!(a is bool);
+        /// assert_eq!(!a, false);
+        /// ```
     })?;
     module.ty::<char>()?.docs(docstring! {
         /// The primitive character type.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// let c = 'a';
+        /// assert!(c is char);
+        /// assert!(c.is_alphabetic());
+        /// ```
     })?;
     module.ty::<u64>()?.docs(docstring! {
         /// The unsigned integer type.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// let n = 10u64;
+        /// assert!(n is u64);
+        /// assert_eq!(n + 5u64, 15u64);
+        /// ```
     })?;
     module.ty::<i64>()?.docs(docstring! {
         /// The signed integer type.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// let n = -10;
+        /// assert!(n is i64);
+        /// assert_eq!(n.abs(), 10);
+        /// ```
     })?;
     module.ty::<f64>()?.docs(docstring! {
         /// The primitive float type.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// let n = 1.5;
+        /// assert!(n is f64);
+        /// assert_eq!(n * 2.0, 3.0);
+        /// ```
     })?;
 
     module.function_meta(panic)?;
@@ -46,6 +86,12 @@ pub fn module() -> Result<Module, ContextError> {
 /// through a `VmError`.
 ///
 /// If you want to format a message, consider using the [panic!] macro.
+///
+/// # Examples
+///
+/// ```rune,should_panic
+/// panic("something went wrong");
+/// ```
 #[rune::function]
 fn panic(message: &str) -> Result<(), VmError> {
     Err(VmError::panic(message.try_to_owned()?))
@@ -98,6 +144,13 @@ fn is_writable(value: Value) -> bool {
 ///
 /// This can be used by macros to convert a stream of tokens into a readable
 /// string.
+///
+/// # Examples
+///
+/// ```rune
+/// let s = stringify!(a + b);
+/// assert_eq!(s, "a + b");
+/// ```
 #[rune::macro_(path = stringify)]
 pub(crate) fn stringify_macro(
     cx: &mut MacroContext<'_, '_, '_>,
@@ -113,6 +166,13 @@ pub(crate) fn stringify_macro(
 /// A panic in Rune causes the current execution to unwind and terminate. The
 /// panic will not be propagated into Rust, but will instead be signatted
 /// through a `VmError`.
+///
+/// # Examples
+///
+/// ```rune,should_panic
+/// let value = 42;
+/// panic!("unexpected value: {value}");
+/// ```
 #[rune::macro_(path = panic)]
 pub(crate) fn panic_macro(
     cx: &mut MacroContext<'_, '_, '_>,

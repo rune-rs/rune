@@ -5,7 +5,7 @@ use core::char::ParseCharError;
 use crate::alloc;
 use crate::alloc::fmt::TryWrite;
 use crate::runtime::{Formatter, Value, VmError, VmErrorKind};
-use crate::{ContextError, Module};
+use crate::{docstring, ContextError, Module};
 
 use crate as rune;
 
@@ -14,7 +14,15 @@ use crate as rune;
 pub fn module() -> Result<Module, ContextError> {
     let mut module = Module::from_meta(self::module__meta)?;
 
-    module.ty::<ParseCharError>()?;
+    module.ty::<ParseCharError>()?.docs(docstring! {
+        /// Error returned when a character cannot be parsed.
+        ///
+        /// # Examples
+        ///
+        /// ```rune
+        /// assert!("ab".parse::<char>().is_err());
+        /// ```
+    })?;
     module.function_meta(parse_char_error_display_fmt)?;
     module.function_meta(parse_char_error_debug_fmt)?;
     module.function_meta(from_i64)?;
