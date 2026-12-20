@@ -245,3 +245,19 @@ fn assign_binop_agrees_with_writing_it_out() {
         assert_eq!(compound, 17, "t{access} over {ctor}");
     }
 }
+
+#[test]
+fn assign_to_const() {
+    assert_errors! {
+        r#"const FOOBAR = 1; FOOBAR = 1;"#,
+        span!(18, 28), error => {
+            assert_eq!(error.to_string(), "Cannot assign to `const FOOBAR`");
+        }
+    };
+    assert_errors! {
+        r#"const FOOBAR = 1; FOOBAR += 1;"#,
+        span!(18, 29), error => {
+            assert_eq!(error.to_string(), "Cannot assign to `const FOOBAR`");
+        }
+    };
+}

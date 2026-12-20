@@ -341,6 +341,9 @@ pub(crate) enum ErrorKind {
         item: ItemBuf,
     },
     UnsupportedAssignExpr,
+    AssignToConst {
+        item: ItemBuf,
+    },
     UnsupportedBinaryExpr,
     UnsupportedRef,
     NotConstFn {
@@ -833,6 +836,9 @@ impl fmt::Display for ErrorKind {
             }
             ErrorKind::UnsupportedAssignExpr => {
                 write!(f, "Cannot assign to expression")?;
+            }
+            ErrorKind::AssignToConst { item } => {
+                write!(f, "Cannot assign to `const {item}`")?;
             }
             ErrorKind::UnsupportedBinaryExpr => {
                 write!(f, "Unsupported binary expression")?;

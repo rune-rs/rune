@@ -338,6 +338,20 @@ fn fn_arg_pat<'a, 'hir>(
     Ok(out)
 }
 
+/// The error for assigning to a constant, which names the constant.
+fn assign_to_const(
+    cx: &mut Ctxt<'_, '_, '_>,
+    hash: Hash,
+    span: &dyn Spanned,
+) -> compile::Result<compile::Error> {
+    let item = match cx.q.pool.item_for_hash(hash) {
+        Some(item) => item.try_to_owned()?,
+        None => ItemBuf::new(),
+    };
+
+    Ok(compile::Error::new(span, ErrorKind::AssignToConst { item }))
+}
+
 /// Look up the storage slot assigned to a static item.
 ///
 /// A static is runtime storage whose value is only known once the unit is
@@ -2317,6 +2331,9 @@ where
                                 rhs
                             );
                         }
+                        hir::ExprKind::Const(hash) => {
+                            return Err(assign_to_const(cx, hash, span)?);
+                        }
                         hir::ExprKind::Static(hash) => {
                             let slot = global_slot(cx, hash, span)?;
 
@@ -2647,6 +2664,9 @@ where
                                 },
                                 cx.exprs.get(hir.rhs)
                             );
+                        }
+                        hir::ExprKind::Const(hash) => {
+                            return Err(assign_to_const(cx, hash, span)?);
                         }
                         // A static isn't addressable, so it is read into a
                         // scratch address which is written back to the slot
