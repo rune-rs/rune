@@ -239,3 +239,22 @@ fn a_halt_says_what_happened() {
     let value: i64 = crate::from_value(value).expect("The value is a number");
     assert_eq!(value, 1);
 }
+
+/// Ordering, hashing and formatting walk a value which can hold another value
+/// twice at every level, so the total work is exponential in the depth.
+#[test]
+fn value_walks_are_budgeted() {
+    let tail = "for _ in 0..24 { a = [a, a]; b = [b, b]; }";
+
+    for expr in [
+        "a < b",
+        "a.cmp(b)",
+        "[a, b].sort()",
+        "std::ops::hash(a)",
+        "format!(\"{:?}\", a)",
+    ] {
+        assert_limited(&format!(
+            "pub fn main() {{ let a = [1]; let b = [1]; {tail} {expr} }}"
+        ));
+    }
+}
