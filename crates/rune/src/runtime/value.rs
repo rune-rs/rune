@@ -465,6 +465,7 @@ impl Value {
             Repr::Any(..) => {}
         }
 
+        let _guard = env::enter_value()?;
         caller.call_protocol_fn(&Protocol::CLONE, self.clone(), &mut ())
     }
 
