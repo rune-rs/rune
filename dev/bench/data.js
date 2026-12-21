@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797251721697,
+  "lastUpdate": 1797825916729,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -37433,6 +37433,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 436,
             "range": "± 8",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Terry",
+            "username": "tlq5l",
+            "email": "186405119+tlq5l@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "e03c324b91f718629743ca2269ef2ed85f3ef881",
+          "message": "Name the const in the error when a script assigns to it\n\nAssigning to a const failed with \"Cannot assign to expression\", which does not say what is wrong. The error now names the const, so the user can see what is wrong.\n\nAgent: claude",
+          "timestamp": "2026-12-20T03:50:47Z",
+          "url": "https://github.com/rune-rs/rune/commit/e03c324b91f718629743ca2269ef2ed85f3ef881"
+        },
+        "date": 1797825915629,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 7086112,
+            "range": "± 42035",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 4175043,
+            "range": "± 23214",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 923,
+            "range": "± 25",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1240,
+            "range": "± 6",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 149860,
+            "range": "± 547",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 875762,
+            "range": "± 13015",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 234377769,
+            "range": "± 940732",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 206045376,
+            "range": "± 1480461",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 9059456,
+            "range": "± 54427",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 28788416,
+            "range": "± 228755",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 501299,
+            "range": "± 2124",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 5432209,
+            "range": "± 17494",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 28644906,
+            "range": "± 108361",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 4622861,
+            "range": "± 18878",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 178543,
+            "range": "± 478",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 1977495,
+            "range": "± 10588",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 455,
+            "range": "± 1",
             "unit": "ns/iter"
           }
         ]
