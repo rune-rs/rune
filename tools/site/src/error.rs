@@ -4,8 +4,6 @@ use std::num::ParseIntError;
 use std::path::{PathBuf, StripPrefixError};
 use std::process::ExitStatus;
 
-pub use because::Context;
-
 use crate::USAGE;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

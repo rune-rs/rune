@@ -13,7 +13,9 @@ use std::process::{Command, ExitCode};
 
 use regex::Regex;
 
-use crate::error::{Context, Message, Result};
+use because::Context as _;
+
+use crate::error::{Message, Result};
 
 fn main() -> ExitCode {
     match run() {

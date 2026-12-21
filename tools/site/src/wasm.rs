@@ -6,7 +6,9 @@ use std::process::Command;
 use wasm_bindgen_cli_support::Bindgen;
 
 use crate::digest;
-use crate::error::{Context, Message, Result};
+use because::Context as _;
+
+use crate::error::{Message, Result};
 
 const GLUE: &str = r#"import init from "./rune_wasm.js";
 

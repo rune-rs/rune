@@ -2,8 +2,6 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-pub use because::Context;
-
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(because::Error)]

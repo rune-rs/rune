@@ -7,7 +7,9 @@ use std::process::ExitCode;
 
 use genco::prelude::*;
 
-use crate::error::{Context, Message, Result};
+use because::Context as _;
+
+use crate::error::{Message, Result};
 
 #[derive(Debug, Deserialize)]
 struct Keyword {
