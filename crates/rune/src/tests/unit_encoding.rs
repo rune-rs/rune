@@ -8,6 +8,7 @@
 
 prelude!();
 
+#[cfg(feature = "byte-code")]
 use crate::runtime::DebugInfo;
 use crate::Unit;
 
@@ -60,8 +61,10 @@ mod host {
 }
 "#;
 
+#[cfg(all(feature = "serde", feature = "byte-code"))]
 const WIDE: &str = r#""fields":{"a":3,"b":7,"c":1,"d":9,"e":5,"f":11,"g":13,"h":15,"i":14,"j":12,"k":2,"l":10,"m":0,"n":8,"o":6,"p":4}"#;
 
+#[cfg(all(feature = "serde", feature = "byte-code"))]
 const CIRCLE: &str = r#""fields":{"q":9,"r":8,"s":7,"t":6,"u":5,"v":4,"w":3,"x":2,"y":1,"z":0}"#;
 
 fn compile() -> Result<Unit> {
