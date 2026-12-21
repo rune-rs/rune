@@ -96,3 +96,21 @@ fn a_parse_error_says_what_went_wrong() {
         assert!(!actual_debug.contains("0x"), "{source}: {actual_debug}");
     }
 }
+
+/// Cloning a deeply nested value is bounded like the other walks over a value,
+/// and is reported as an error instead of overflowing the stack.
+///
+/// See https://github.com/rune-rs/rune/issues/1072
+#[test]
+fn test_clone_deeply_nested() {
+    for wrap in ["Some(value)", "Ok(value)", "(value,)"] {
+        let source = format!(
+            "pub fn main() {{ let value = 1; for _ in 0..20000 {{ value = {wrap}; }} value.clone(); }} main()"
+        );
+
+        assert_vm_error!(
+            &source,
+            VmErrorKind::MaxValueDepth { .. } => {}
+        );
+    }
+}

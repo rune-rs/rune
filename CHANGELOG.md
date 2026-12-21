@@ -353,6 +353,9 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Fixed
 
+- Cloning a deeply nested `Option`, `Result` or tuple is bounded by the same
+  depth limit as comparing and formatting, and fails with an error instead of
+  overflowing the stack.
 - The cause of a file which cannot be read is reported once. The `source` of
   `FromPathError` returned the I/O or allocation error which its message already
   prints, so `rune check` on a missing file printed it twice. It now returns that
