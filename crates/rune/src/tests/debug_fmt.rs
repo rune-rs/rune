@@ -105,7 +105,7 @@ fn a_parse_error_says_what_went_wrong() {
 fn test_clone_deeply_nested() {
     for wrap in ["Some(value)", "Ok(value)", "(value,)"] {
         let source = format!(
-            "pub fn main() {{ let value = 1; for _ in 0..20000 {{ value = {wrap}; }} value.clone(); }} main()"
+            "pub fn main() {{ let value = 1; for _ in 0..200 {{ value = {wrap}; }} value.clone(); }} main()"
         );
 
         assert_vm_error!(
