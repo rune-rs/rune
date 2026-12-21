@@ -286,6 +286,8 @@ pub(crate) const MAX_VALUE_DEPTH: usize = 64;
 /// because a walk which goes through a protocol function implemented natively
 /// gets a caller of its own, and the nesting has to be counted across it.
 pub(crate) fn enter_value() -> Result<EnterValue, VmError> {
+    crate::runtime::budget::permit()?;
+
     let mut env = self::no_std::rune_env_get();
 
     if env.depth >= MAX_VALUE_DEPTH {

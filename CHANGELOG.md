@@ -376,6 +376,10 @@ host which has some should pass it to `Vm::with_seed`.
 - A `select` with a `default` branch no longer leaves a scope open. A block
   around one did not end the variables it declared, and an async block or a
   closure around one lost what it captured, both of which failed to compile.
+- Ordering, hashing and formatting a value count against a budget. A value
+  which holds another value twice at every level could take exponentially long
+  to compare with `<` or `cmp`, `sort`, hash with `std::ops::hash` or format
+  with `{:?}` without the budget ever running out. They now halt like `==` does.
 - `VmExecution::into_owned` continues the execution from where it is. It used to
   start over from the first function in the unit, whichever one was being
   executed.
