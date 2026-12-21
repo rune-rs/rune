@@ -15,7 +15,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::error::{Context, Message, Result};
+use because::Context as _;
+
+use crate::error::{Message, Result};
 
 const USAGE: &str = "usage: site <build|serve> [-o DIR] [-p PORT] [--bind ADDR] [--no-wasm]";
 

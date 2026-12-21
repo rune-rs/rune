@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::SystemTime;
 
-use crate::error::{Context, Message, Result};
+use because::Context as _;
+
+use crate::error::{Message, Result};
 
 pub fn run(site: &Path, out: &Path, js: &str, bind: &str, port: u16) -> Result<()> {
     let listener = TcpListener::bind((bind, port)).with_context(|| Message::Listening {

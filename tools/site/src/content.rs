@@ -11,7 +11,9 @@ use serde::Deserialize;
 
 use crate::config::Config;
 use crate::date::Date;
-use crate::error::{Context, Message, Result};
+use because::Context as _;
+
+use crate::error::{Message, Result};
 use crate::highlight::Highlighter;
 
 /// Marks where a post's summary ends.

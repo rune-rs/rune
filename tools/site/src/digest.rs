@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::error::{Context, Message, Result};
+use because::Context as _;
+
+use crate::error::{Message, Result};
 
 /// A short name for what `parts` are, which changes when any of them does.
 pub fn of<'a>(parts: impl IntoIterator<Item = &'a [u8]>) -> String {
