@@ -17,6 +17,12 @@ default-members = [
     "tools/builder",
 ]
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.bench]
 lto = false
 debug = true
