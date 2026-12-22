@@ -53,6 +53,7 @@ impl Iter {
         let n = self.front.wrapping_add(n);
 
         if n >= self.back || n < self.front {
+            self.front = self.back;
             return None;
         }
 

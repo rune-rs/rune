@@ -219,3 +219,24 @@ fn the_slice_iterator_knows_how_many_values_are_left() {
 
     assert_eq!(values, [3, 2, 1, 0, 0]);
 }
+
+/// `Iterator::nth` consumes every preceding element, so an out-of-bounds or
+/// overflowing call leaves the slice iterator empty.
+#[test]
+fn slice_iter_nth_consumes_when_out_of_bounds() {
+    let values: Vec<(Option<i64>, usize, Option<i64>)> = rune! {
+        let a = [1, 2, 3].iter();
+        let first = (a.nth(10), a.len(), a.next());
+
+        let b = [1, 2, 3].iter();
+        let second = (b.nth(u64::MAX), b.len(), b.next());
+
+        let c = [1, 2, 3].iter();
+        c.next_back();
+        let third = (c.nth(2), c.len(), c.next());
+
+        [first, second, third]
+    };
+
+    assert_eq!(values, [(None, 0, None), (None, 0, None), (None, 0, None)]);
+}
