@@ -7,8 +7,8 @@ use crate::alloc::clone::TryClone;
 use crate::Any;
 
 use super::{
-    EnvProtocolCaller, FromValue, Inline, ProtocolCaller, Repr, RuntimeError, StepsBetween,
-    ToValue, Value, VmError, VmErrorKind,
+    EnvProtocolCaller, FromValue, Inline, ProtocolCaller, Repr, RuntimeError, ToValue, Value,
+    VmError, VmErrorKind,
 };
 
 /// Type for a range expression `start..end`.
@@ -341,15 +341,14 @@ double_ended_range_iter!(Range, #[doc = " An iterator over a `start..end` range.
     #[inline]
     pub(crate) fn len(&self) -> Result<usize, VmError>
     where
-        T: Copy + StepsBetween + fmt::Debug,
+        T: fmt::Debug,
     {
-        let Some(result) = T::steps_between(self.iter.start, self.iter.end) else {
-            return Err(VmError::panic(format!(
-                "could not calculate length of range {:?}..={:?}",
+        match self.iter.size_hint() {
+            (lo, Some(hi)) if lo == hi => Ok(lo),
+            _ => Err(VmError::panic(format!(
+                "could not calculate length of range {:?}..{:?}",
                 self.iter.start, self.iter.end
-            )));
-        };
-
-        Ok(result)
+            ))),
+        }
     }
 });
