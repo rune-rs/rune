@@ -271,21 +271,14 @@ fn range_iterators_report_exact_len() {
 
     assert_eq!(values, [6, 1, 0, 0, 0, 0, 6, 0, 0, 0]);
 
-    #[cfg(target_pointer_width = "64")]
-    {
-        let values: Vec<u64> = rune! {
-            [
-                (0..=i64::MAX).iter().len(),
-                (-1..=i64::MAX).iter().len(),
-                (i64::MIN..i64::MAX).iter().len(),
-            ]
-        };
-
-        assert_eq!(
-            values,
-            [(i64::MAX as u64) + 1, (i64::MAX as u64) + 2, u64::MAX]
-        );
-    }
+    let values: Vec<u64> = rune! {
+        [
+            (0..=i64::MAX).iter().len(),
+            (-1..=i64::MAX).iter().len(),
+            (i64::MIN..i64::MAX).iter().len(),
+        ]
+    };
+    assert_eq!(values, [i64::MAX as u64 + 1, i64::MAX as u64 + 2, u64::MAX]);
 
     let values: Vec<(i64, i64)> = rune! {
         (0..=2).iter().enumerate().rev().collect::<Vec>()
