@@ -6,9 +6,6 @@ mod tests;
 #[macro_use]
 mod macros;
 
-mod steps_between;
-use self::steps_between::StepsBetween;
-
 mod hint;
 pub(crate) use self::hint::hint_capacity;
 

@@ -240,3 +240,73 @@ fn slice_iter_nth_consumes_when_out_of_bounds() {
 
     assert_eq!(values, [(None, 0, None), (None, 0, None), (None, 0, None)]);
 }
+
+/// The length of a range iterator is the number of values that it still returns.
+#[test]
+fn range_iterators_report_exact_len() {
+    let values: Vec<u64> = rune! {
+        let exhausted = (0..=2).iter();
+        while let Some(_) = exhausted.next() {}
+
+        let exhausted_back = (0..=2).iter();
+        while let Some(_) = exhausted_back.next_back() {}
+
+        let exhausted_mixed = (0..=1).iter();
+        exhausted_mixed.next();
+        exhausted_mixed.next_back();
+
+        [
+            (0..=5).iter().len(),
+            (0..=0).iter().len(),
+            (5..=0).iter().len(),
+            exhausted.len(),
+            exhausted_back.len(),
+            exhausted_mixed.len(),
+            (0u64..=5u64).iter().len(),
+            (5u64..=0u64).iter().len(),
+            (5..0).iter().len(),
+            (5u64..0u64).iter().len(),
+        ]
+    };
+
+    assert_eq!(values, [6, 1, 0, 0, 0, 0, 6, 0, 0, 0]);
+
+    #[cfg(target_pointer_width = "64")]
+    {
+        let values: Vec<u64> = rune! {
+            [
+                (0..=i64::MAX).iter().len(),
+                (-1..=i64::MAX).iter().len(),
+                (i64::MIN..i64::MAX).iter().len(),
+            ]
+        };
+
+        assert_eq!(
+            values,
+            [(i64::MAX as u64) + 1, (i64::MAX as u64) + 2, u64::MAX]
+        );
+    }
+
+    let values: Vec<(i64, i64)> = rune! {
+        (0..=2).iter().enumerate().rev().collect::<Vec>()
+    };
+    assert_eq!(values, [(2, 2), (1, 1), (0, 0)]);
+
+    let values: Vec<i64> = rune! {
+        (0..=2).iter().take(2).rev().collect::<Vec>()
+    };
+    assert_eq!(values, [1, 0]);
+
+    let values: Vec<i64> = rune! {
+        (0..=2).iter().skip(1).rev().collect::<Vec>()
+    };
+    assert_eq!(values, [2, 1]);
+
+    // A range whose length exceeds `usize::MAX` has no exact length.
+    assert_vm_error!(
+        "(0u64..=u64::MAX).iter().len()",
+        Panic { reason } => {
+            assert!(reason.to_string().contains("could not calculate length"), "{reason}");
+        }
+    );
+}
