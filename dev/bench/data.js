@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797918170248,
+  "lastUpdate": 1798001818536,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -37681,6 +37681,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 445,
             "range": "± 2",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "sevenv1",
+            "username": "sevenv1",
+            "email": "134447205+sevenv1@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "90520492ee1e691f3acd2adf3242583b5bb96723",
+          "message": "Exhaust slice iterator on out-of-bounds nth\n\nslice::Iter::nth returned None without advancing front to back when n was out of bounds or overflowed usize, leaving subsequent next() and len() calls seeing unconsumed elements. Advance self.front to self.back before returning None.",
+          "timestamp": "2026-12-22T09:06:13Z",
+          "url": "https://github.com/rune-rs/rune/commit/90520492ee1e691f3acd2adf3242583b5bb96723"
+        },
+        "date": 1798001817504,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 11534304,
+            "range": "± 212881",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 6653324,
+            "range": "± 63379",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1503,
+            "range": "± 81",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1784,
+            "range": "± 13",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 254728,
+            "range": "± 6689",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1533695,
+            "range": "± 15840",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 376836907,
+            "range": "± 3444391",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 331084214,
+            "range": "± 3210755",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 14606639,
+            "range": "± 166186",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 40275222,
+            "range": "± 640667",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 875000,
+            "range": "± 5735",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 9586740,
+            "range": "± 93255",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 47015106,
+            "range": "± 509308",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 7541647,
+            "range": "± 57819",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 283568,
+            "range": "± 8370",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 3168752,
+            "range": "± 104613",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 575,
+            "range": "± 12",
             "unit": "ns/iter"
           }
         ]
