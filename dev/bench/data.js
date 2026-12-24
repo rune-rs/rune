@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798001818536,
+  "lastUpdate": 1798088430497,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -37805,6 +37805,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 575,
             "range": "± 12",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "sevenv1",
+            "username": "sevenv1",
+            "email": "134447205+sevenv1@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "01004d6ca9dbb28ad59eca137efab3318b0910bd",
+          "message": "Compare range lengths as u64 without a pointer width check",
+          "timestamp": "2026-12-22T20:49:12Z",
+          "url": "https://github.com/rune-rs/rune/commit/01004d6ca9dbb28ad59eca137efab3318b0910bd"
+        },
+        "date": 1798088429496,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 6326849,
+            "range": "± 119178",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 3724080,
+            "range": "± 126366",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 846,
+            "range": "± 12",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1052,
+            "range": "± 49",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 136354,
+            "range": "± 7479",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 852484,
+            "range": "± 30288",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 211003716,
+            "range": "± 5555191",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 191450359,
+            "range": "± 5699726",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 7728747,
+            "range": "± 134464",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 25883724,
+            "range": "± 402199",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 459645,
+            "range": "± 22020",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 4728708,
+            "range": "± 294951",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 24843206,
+            "range": "± 740395",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 4079395,
+            "range": "± 184938",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 162092,
+            "range": "± 3871",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 1784912,
+            "range": "± 57028",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 393,
+            "range": "± 6",
             "unit": "ns/iter"
           }
         ]
