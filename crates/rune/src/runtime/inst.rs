@@ -282,6 +282,24 @@ pub(crate) enum Kind {
         /// Whether the produced value should be kept or not.
         out: Output,
     },
+    /// Get the given index, counted from the end, out of a vector or a tuple from
+    /// the given variable slot. The last item has the index 0. Errors if the
+    /// item doesn't exist or the item is not a vector or a tuple.
+    ///
+    /// # Operation
+    ///
+    /// ```text
+    /// => <value>
+    /// ```
+    #[cfg_attr(feature = "musli02", musli(packed))]
+    TupleIndexGetBackAt {
+        /// The address where the tuple we are getting from is stored.
+        addr: Address,
+        /// The index to fetch, counted from the end.
+        index: usize,
+        /// Whether the produced value should be kept or not.
+        out: Output,
+    },
     /// Set the given index out of an object on the top of the stack.
     /// Errors if the item doesn't exist or the item is not an object.
     ///

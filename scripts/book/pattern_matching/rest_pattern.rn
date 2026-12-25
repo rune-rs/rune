@@ -9,3 +9,6 @@ let matched = match value {
 };
 
 assert!(matched, "rest pattern matched");
+
+let [first, .., last] = [1, 2, 3, 4];
+assert_eq!((first, last), (1, 4), "items on both sides of the rest pattern");

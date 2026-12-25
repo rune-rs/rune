@@ -145,6 +145,20 @@ pub(crate) struct PatSequence<'hir> {
     pub(crate) kind: PatSequenceKind,
     /// The items in the tuple.
     pub(crate) items: &'hir [Pat<'hir>],
+    /// The rest pattern, if there are items after it.
+    pub(crate) rest: Option<PatRest>,
+}
+
+/// A `..` which is followed by more items, as in `[1, .., 6]`.
+#[derive(Debug, TryClone, Clone, Copy)]
+#[try_clone(copy)]
+#[non_exhaustive]
+pub(crate) struct PatRest {
+    /// The number of items before it.
+    pub(crate) at: usize,
+    /// The number of values it stands for, if the length of the matched value is
+    /// known at compile time.
+    pub(crate) skipped: Option<usize>,
 }
 
 /// Object pattern matching.
