@@ -373,6 +373,7 @@ pub(crate) enum ErrorKind {
     UnsupportedPatternExpr,
     UnsupportedBinding,
     OrPatternBinding,
+    MultipleRestPatterns,
     DuplicateObjectKey {
         #[cfg(feature = "emit")]
         existing: Span,
@@ -883,6 +884,9 @@ impl fmt::Display for ErrorKind {
             }
             ErrorKind::OrPatternBinding => {
                 write!(f, "An or-pattern cannot bind variables")?;
+            }
+            ErrorKind::MultipleRestPatterns => {
+                write!(f, "`..` can only be used once per tuple or vector pattern")?;
             }
             ErrorKind::DuplicateObjectKey { .. } => {
                 write!(f, "Duplicate key in literal object")?;

@@ -234,3 +234,79 @@ fn test_let_else_must_not_fall_through() {
         }
     );
 }
+
+#[test]
+fn test_rest_pattern_in_the_middle() {
+    let out: Vec<i64> = eval(
+        r#"
+        fn f(v) {
+            match v {
+                [1, .., 6] => 1,
+                [2, a, .., b, 6] => a * 10 + b,
+                [.., 7] => 3,
+                _ => 0,
+            }
+        }
+        [
+            f([1, 2, 3, 4, 5, 6]),
+            f([2, 3, 0, 5, 6]),
+            f([7]),
+            f([1, 6, 8]),
+            f([1]),
+        ]
+        "#,
+    );
+    assert_eq!(out, [1, 35, 3, 0, 0]);
+
+    // The rest pattern may stand for no items at all, but an item can't be
+    // matched from both ends.
+    let out: (bool, bool) = eval(
+        r#"
+        fn f(v) { match v { [1, .., 1] => true, _ => false } }
+        (f([1, 1]), f([1]))
+        "#,
+    );
+    assert_eq!(out, (true, false));
+}
+
+#[test]
+fn test_rest_pattern_in_the_middle_of_a_tuple() {
+    let out: (i64, i64) = eval(
+        r#"
+        let (first, .., last) = (1, "a", "b", 4);
+        let (.., [a, .., b]) = (0, [5, 6, 7]);
+        (first + last, a + b)
+        "#,
+    );
+    assert_eq!(out, (5, 12));
+}
+
+#[test]
+fn test_rest_pattern_in_the_middle_of_a_struct() {
+    let out: (i64, i64, i64, i64) = eval(
+        r#"
+        struct Point(x, y, z);
+        enum Shape { Line(a, b, c, d) }
+
+        let Point(x, .., z) = Point(1, 2, 3);
+        let Shape::Line(a, .., c, d) = Shape::Line(4, 5, 6, 7);
+        let Point(.., last) = Point(1, 2, 8);
+        let Point(p, .., q, r) = Point(1, 2, 3);
+        (x + z, a + c + d, last, p + q + r)
+        "#,
+    );
+    assert_eq!(out, (4, 17, 8, 6));
+}
+
+#[test]
+fn test_multiple_rest_patterns_rejected() {
+    assert_errors! {
+        "pub fn main() { match [1, 2] { [.., 1, ..] => 1, _ => 0 } }",
+        _, MultipleRestPatterns
+    };
+
+    assert_errors! {
+        "pub fn main() { match (1, 2) { (.., ..) => 1, _ => 0 } }",
+        _, MultipleRestPatterns
+    };
+}
