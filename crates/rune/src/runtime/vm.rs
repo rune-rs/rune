@@ -2411,6 +2411,45 @@ impl Vm {
         }))
     }
 
+    /// Perform an index get operation specialized for tuples, with the index
+    /// counted from the end.
+    #[cfg_attr(feature = "bench", inline(never))]
+    fn op_tuple_index_get_back_at(
+        &mut self,
+        addr: Address,
+        index: usize,
+        out: Output,
+    ) -> Result<(), VmError> {
+        let target = self.stack.at(addr);
+
+        let value = match target.as_ref() {
+            Repr::Any(any) => match any.type_hash() {
+                runtime::Vec::HASH => any
+                    .borrow_ref::<runtime::Vec>()?
+                    .iter()
+                    .nth_back(index)
+                    .cloned(),
+                runtime::OwnedTuple::HASH => any
+                    .borrow_ref::<runtime::OwnedTuple>()?
+                    .iter()
+                    .nth_back(index)
+                    .cloned(),
+                _ => None,
+            },
+            _ => None,
+        };
+
+        let Some(value) = value else {
+            return Err(VmError::new(VmErrorKind::UnsupportedTupleIndexGet {
+                target: target.type_info(),
+                index,
+            }));
+        };
+
+        self.store(out, value)?;
+        Ok(())
+    }
+
     /// Perform an index get operation specialized for tuples.
     #[cfg_attr(feature = "bench", inline(never))]
     fn op_tuple_index_get_at(
@@ -3396,6 +3435,9 @@ impl Vm {
                 }
                 inst::Kind::TupleIndexGetAt { addr, index, out } => {
                     self.op_tuple_index_get_at(addr, index, out)?;
+                }
+                inst::Kind::TupleIndexGetBackAt { addr, index, out } => {
+                    self.op_tuple_index_get_back_at(addr, index, out)?;
                 }
                 inst::Kind::ObjectIndexSet {
                     target,

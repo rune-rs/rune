@@ -5342,6 +5342,8 @@ enum PatStep<'hir, 'a> {
         buf: StreamBuf<'a>,
         path: Option<Node<'a>>,
         items: Vec<hir::Pat<'hir>>,
+        /// The number of items before the `..`, if there has been one.
+        rest: Option<usize>,
         comma: Remaining<'a>,
         array: bool,
     },
@@ -5448,7 +5450,7 @@ fn pat_start<'hir, 'a>(
                 path
             };
 
-            pat_seq_next(cx, buf, path, Vec::new(), Remaining::default(), false)
+            pat_seq_next(cx, buf, path, Vec::new(), None, Remaining::default(), false)
         }
         PatArray => {
             {
@@ -5456,7 +5458,7 @@ fn pat_start<'hir, 'a>(
                 p.expect(K!['['])?;
             }
 
-            pat_seq_next(cx, buf, None, Vec::new(), Remaining::default(), true)
+            pat_seq_next(cx, buf, None, Vec::new(), None, Remaining::default(), true)
         }
         PatObject => {
             let path = {
@@ -5597,13 +5599,14 @@ fn pat_resume<'hir, 'a>(
             mut buf,
             path,
             mut items,
+            rest,
             comma,
             array,
         } => {
             comma.exactly_one(cx)?;
             items.try_push(pat).with_span(buf.stream().span())?;
             let comma = buf.stream().one(K![,]);
-            pat_seq_next(cx, buf, path, items, comma, array)
+            pat_seq_next(cx, buf, path, items, rest, comma, array)
         }
         PatStep::Object {
             mut buf,
@@ -5631,9 +5634,20 @@ fn pat_seq_next<'hir, 'a>(
     mut buf: StreamBuf<'a>,
     path: Option<Node<'a>>,
     items: Vec<hir::Pat<'hir>>,
-    comma: Remaining<'a>,
+    mut rest: Option<usize>,
+    mut comma: Remaining<'a>,
     array: bool,
 ) -> Result<PatState<'hir, 'a>> {
+    while let MaybeNode::Some(node) = buf.stream().eat(K![..]) {
+        comma.exactly_one(cx)?;
+
+        if rest.replace(items.len()).is_some() {
+            cx.error(Error::new(node.span(), ErrorKind::MultipleRestPatterns))?;
+        }
+
+        comma = buf.stream().one(K![,]);
+    }
+
     if let MaybeNode::Some(node) = buf.stream().eat(Pat) {
         let node = node.parse(|p| p.pump())?;
 
@@ -5642,6 +5656,7 @@ fn pat_seq_next<'hir, 'a>(
                 buf,
                 path,
                 items,
+                rest,
                 comma,
                 array,
             },
@@ -5649,19 +5664,13 @@ fn pat_seq_next<'hir, 'a>(
         ));
     }
 
-    let (is_open, span) = {
+    let is_open = rest.is_some();
+
+    let span = {
         let p = buf.stream();
-
-        let is_open = if p.eat(K![..]).is_some() {
-            comma.exactly_one(cx)?;
-            true
-        } else {
-            comma.at_most_one(cx)?;
-            false
-        };
-
+        comma.at_most_one(cx)?;
         p.expect(if array { K![']'] } else { K![')'] })?;
-        (is_open, p.span())
+        p.span()
     };
 
     let items = {
@@ -5669,6 +5678,10 @@ fn pat_seq_next<'hir, 'a>(
         alloc_with!(cx, p);
         iter!(items)
     };
+
+    let mut rest = rest
+        .filter(|&at| at < items.len())
+        .map(|at| hir::PatRest { at, skipped: None });
 
     let kind = if array {
         hir::PatSequenceKind::Sequence {
@@ -5701,6 +5714,10 @@ fn pat_seq_next<'hir, 'a>(
             ))?;
         }
 
+        if let Some(rest) = &mut rest {
+            rest.skipped = Some(args.saturating_sub(items.len()));
+        }
+
         kind
     } else {
         hir::PatSequenceKind::Sequence {
@@ -5716,7 +5733,7 @@ fn pat_seq_next<'hir, 'a>(
 
         hir::Pat {
             span,
-            kind: hir::PatKind::Sequence(alloc!(hir::PatSequence { kind, items })),
+            kind: hir::PatKind::Sequence(alloc!(hir::PatSequence { kind, items, rest })),
         }
     };
 
@@ -5949,6 +5966,7 @@ fn pat_const_value<'hir>(
                             is_open: false,
                         },
                         items: &[],
+                        rest: None,
                     }));
                 }
                 Inline::Bool(b) => hir::Lit::Bool(b),
@@ -5990,7 +6008,11 @@ fn pat_const_value<'hir>(
                         cx, value, span
                     )?);
 
-                    break 'kind hir::PatKind::Sequence(alloc!(hir::PatSequence { kind, items }));
+                    break 'kind hir::PatKind::Sequence(alloc!(hir::PatSequence {
+                        kind,
+                        items,
+                        rest: None,
+                    }));
                 }
 
                 // The fields are stored in the order the type information
@@ -6042,6 +6064,7 @@ fn pat_const_value<'hir>(
                         is_open: false,
                     },
                     items,
+                    rest: None,
                 }));
             }
             _ => return Err(Error::msg(span, "Unsupported constant value in pattern")),

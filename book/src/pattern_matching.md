@@ -62,6 +62,10 @@ even when additional elements or fields are present:
 $> cargo run -- run scripts/book/pattern_matching/rest_pattern.rn
 ```
 
+In vector and tuple patterns, including those of tuple structs, the rest pattern
+can also come first or in the middle. `[1, .., 6]` matches any vector which
+starts with `1` and ends with `6`. It can only be used once per pattern.
+
 ## Binding and ignoring
 
 In a pattern, every value can be replaced with a *binding* or an *ignore
