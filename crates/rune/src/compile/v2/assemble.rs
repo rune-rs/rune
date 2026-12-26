@@ -646,6 +646,8 @@ enum PatLoad {
     Root,
     /// From a tuple index of an already loaded container.
     Tuple { addr: inst::Address, index: usize },
+    /// From an index counted from the end of an already loaded container.
+    TupleBack { addr: inst::Address, index: usize },
     /// From a field of an already loaded container.
     Field { addr: inst::Address, slot: usize },
     /// From a copy of an address which already holds the value.
@@ -658,6 +660,7 @@ enum PatStep<'a, 'hir> {
     Sequence {
         addr: Address<'a, 'hir>,
         items: &'hir [hir::Pat<'hir>],
+        rest: Option<hir::PatRest>,
         at: usize,
     },
     /// An object pattern.
@@ -699,6 +702,18 @@ fn pat_load<'a, 'hir>(
         PatLoad::Tuple { addr, index } => {
             cx.asm.push(
                 inst::Kind::TupleIndexGetAt {
+                    addr,
+                    index,
+                    out: needs.alloc_output()?,
+                },
+                span,
+            )?;
+
+            Ok(Asm::new(span, ()))
+        }
+        PatLoad::TupleBack { addr, index } => {
+            cx.asm.push(
+                inst::Kind::TupleIndexGetBackAt {
                     addr,
                     index,
                     out: needs.alloc_output()?,
@@ -787,16 +802,36 @@ fn pat<'a, 'hir>(
                     next = Some((pat, PatLoad::Copy { addr }));
                     continue 'outer;
                 }
-                PatStep::Sequence { addr, items, at } => {
+                PatStep::Sequence {
+                    addr,
+                    items,
+                    rest,
+                    at,
+                } => {
                     if let Some(p) = items.get(at) {
-                        let src = PatLoad::Tuple {
-                            addr: addr.addr(),
-                            index: at,
+                        // Items after a rest pattern are found from the end,
+                        // unless the length is known.
+                        let src = match rest {
+                            Some(rest) if at >= rest.at => match rest.skipped {
+                                Some(skipped) => PatLoad::Tuple {
+                                    addr: addr.addr(),
+                                    index: at + skipped,
+                                },
+                                None => PatLoad::TupleBack {
+                                    addr: addr.addr(),
+                                    index: items.len() - at - 1,
+                                },
+                            },
+                            _ => PatLoad::Tuple {
+                                addr: addr.addr(),
+                                index: at,
+                            },
                         };
 
                         stack.try_push(PatStep::Sequence {
                             addr,
                             items,
+                            rest,
                             at: at + 1,
                         })?;
 
@@ -959,6 +994,7 @@ fn pat_one<'a, 'hir>(
             stack.try_push(PatStep::Sequence {
                 addr,
                 items: seq.items,
+                rest: seq.rest,
                 at: 0,
             })?;
 
