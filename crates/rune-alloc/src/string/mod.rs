@@ -55,7 +55,7 @@ use core::ops::{self, Index, IndexMut, Range, RangeBounds};
 use core::ptr;
 use core::slice;
 use core::str::{from_utf8, from_utf8_unchecked, from_utf8_unchecked_mut};
-use core::str::{Chars, Utf8Error};
+use core::str::{Chars, FromStr, Utf8Error};
 
 use crate::alloc::{Allocator, Global};
 use crate::borrow::Cow;
@@ -2228,6 +2228,15 @@ impl TryFrom<&str> for String<Global> {
         let mut out = String::try_with_capacity_in(s.len(), Global)?;
         out.try_push_str(s)?;
         Ok(out)
+    }
+}
+
+impl FromStr for String<Global> {
+    type Err = Error;
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
     }
 }
 

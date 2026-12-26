@@ -11,6 +11,7 @@ use core::panic::RefUnwindSafe;
 use core::panic::UnwindSafe;
 use core::ptr;
 use core::ptr::NonNull;
+use core::str::FromStr;
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 
@@ -1721,6 +1722,18 @@ where
         let arc = Arc::try_from(v.as_bytes())?;
         let (ptr, alloc) = Arc::into_raw_with_allocator(arc);
         Ok(unsafe { Arc::from_raw_in(ptr as *const str, alloc) })
+    }
+}
+
+impl<A> FromStr for Arc<str, A>
+where
+    A: Default + Allocator,
+{
+    type Err = AllocError;
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
     }
 }
 

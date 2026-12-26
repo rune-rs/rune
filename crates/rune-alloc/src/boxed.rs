@@ -164,6 +164,7 @@ use core::mem;
 use core::ops::{Deref, DerefMut};
 use core::pin::Pin;
 use core::ptr;
+use core::str::FromStr;
 
 #[cfg(feature = "std")]
 use std::path::Path;
@@ -1066,6 +1067,15 @@ impl TryFrom<&str> for Box<str> {
     #[inline]
     fn try_from(values: &str) -> Result<Self, Error> {
         Box::try_from_string_in(values, Global)
+    }
+}
+
+impl FromStr for Box<str> {
+    type Err = Error;
+
+    #[inline]
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
     }
 }
 

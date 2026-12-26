@@ -1712,6 +1712,7 @@ impl From<AnySequence<Arc<Rtti>, Value>> for Value {
     }
 }
 
+#[allow(clippy::try_from_instead_of_from_str)]
 impl TryFrom<&str> for Value {
     type Error = alloc::Error;
 
