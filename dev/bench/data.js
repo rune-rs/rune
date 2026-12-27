@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798088430497,
+  "lastUpdate": 1798345799572,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -37929,6 +37929,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 393,
             "range": "± 6",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "id": "f7feb9bcb8c1e34555cd036886443d25fc92086a",
+          "message": "Fix clippy::try_from_instead_of_from_str warnings\n\nImplement FromStr alongside TryFrom<&str> for rune_alloc's Box<str>, String<Global>, and Arc<str, A>. Allow the lint on Value and ConstValueBuf where TryFrom<&str> wraps a string value with fallible allocation rather than parsing.",
+          "timestamp": "2026-12-26T09:52:46Z",
+          "url": "https://github.com/rune-rs/rune/commit/f7feb9bcb8c1e34555cd036886443d25fc92086a"
+        },
+        "date": 1798345798388,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 13165469,
+            "range": "± 178571",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 6890711,
+            "range": "± 145339",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1543,
+            "range": "± 33",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1827,
+            "range": "± 13",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 247671,
+            "range": "± 1700",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1600341,
+            "range": "± 27230",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 392803538,
+            "range": "± 1798481",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 324557911,
+            "range": "± 2743377",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 14087837,
+            "range": "± 88899",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 37324258,
+            "range": "± 508252",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 934123,
+            "range": "± 8171",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 10006069,
+            "range": "± 79264",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 52948808,
+            "range": "± 3941514",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 8469049,
+            "range": "± 62485",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 266056,
+            "range": "± 2785",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 2948849,
+            "range": "± 25178",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 658,
+            "range": "± 4",
             "unit": "ns/iter"
           }
         ]
