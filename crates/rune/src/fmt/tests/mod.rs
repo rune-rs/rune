@@ -118,6 +118,26 @@ fn keep_trailing_comments() {
 }
 
 #[test]
+fn comment_after_moved_line_comment() {
+    assert_format!(
+        r#"
+        pub fn main() {
+            let x = 1 + // one
+                2 /* two
+                   more */;
+        }
+        "#,
+        r#"
+        pub fn main() {
+            let x = 1 + 2; // one
+            /* two
+                   more */
+        }
+        "#
+    );
+}
+
+#[test]
 fn fmt_block_comment_indent2() {
     assert_format!(
         r#"

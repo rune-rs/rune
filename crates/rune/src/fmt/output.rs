@@ -221,6 +221,8 @@ pub(crate) struct Formatter<'a> {
     pub(super) declaration: bool,
     diagnostics: &'a mut Diagnostics,
     comments: VecDeque<Comment>,
+    /// Length of the output right after the last line comment was written.
+    line_comment_end: usize,
     lines: usize,
     use_lines: bool,
     ws: bool,
@@ -247,6 +249,7 @@ impl<'a> Formatter<'a> {
             declaration,
             diagnostics,
             comments: VecDeque::new(),
+            line_comment_end: 0,
             lines: 0,
             use_lines: false,
             ws: false,
@@ -384,11 +387,13 @@ impl<'a> Formatter<'a> {
             }
 
             if !self.o.is_empty() {
-                if c.before == 0 {
+                // Nothing can follow a line comment on the same line, it would
+                // become part of that comment.
+                if c.before == 0 && !self.follows_line_comment() {
                     self.o.str(WS).with_span(c.span)?;
                 } else {
                     self.o
-                        .lines(self.options.indent, self.indent, c.before.min(2))
+                        .lines(self.options.indent, self.indent, c.before.clamp(1, 2))
                         .with_span(c.span)?;
                 }
             }
@@ -397,10 +402,19 @@ impl<'a> Formatter<'a> {
             let source = if c.line { source.trim_end() } else { source };
             self.o.str(source).with_span(c.span)?;
 
+            if c.line {
+                self.line_comment_end = self.o.0.len();
+            }
+
             _ = self.comments.pop_front();
         }
 
         Ok(())
+    }
+
+    /// Whether the last thing written was a line comment.
+    fn follows_line_comment(&self) -> bool {
+        !self.o.is_empty() && self.o.0.len() == self.line_comment_end
     }
 
     /// Smuggle in whitespace comments when we receive a whitespace hint.
@@ -416,7 +430,11 @@ impl<'a> Formatter<'a> {
                 break;
             }
 
-            if (prefix || any) && !self.o.is_empty() {
+            if self.follows_line_comment() {
+                self.o
+                    .lines(self.options.indent, self.indent, 1)
+                    .with_span(c.span)?;
+            } else if (prefix || any) && !self.o.is_empty() {
                 self.o.str(WS).with_span(c.span)?;
             }
 
