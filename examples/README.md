@@ -2,5 +2,5 @@
 
 See:
 
-* [examples] - wide range of rust code examples.
-* [ace] - ace editor integration.
+* [Rust code examples](./examples/)
+* [Ace editor integration](./ace/)
