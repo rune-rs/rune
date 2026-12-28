@@ -326,7 +326,7 @@ impl<'a> Stream<'a> {
     pub(crate) fn new(node: InternalNode<'a>) -> Self {
         Self {
             node,
-            iter: Iter::new(node.first(), node.last()),
+            iter: Iter::new(&node),
             peek: None,
         }
     }
@@ -1329,20 +1329,28 @@ impl Default for Remaining<'_> {
     }
 }
 
+/// The children of a node.
+///
+/// This goes through `syntree::node::Children`, which steps in constant time.
+/// Calling `next` or `prev` on a token is linear in the number of sibling nodes.
 #[derive(Default, Clone)]
 struct Iter<'a> {
-    first: Option<InternalNode<'a>>,
-    last: Option<InternalNode<'a>>,
+    inner: Option<syntree::node::Children<'a, Value, Flavor>>,
 }
 
 impl<'a> Iter<'a> {
-    fn new(first: Option<InternalNode<'a>>, last: Option<InternalNode<'a>>) -> Self {
-        Self { first, last }
+    fn new(node: &InternalNode<'a>) -> Self {
+        let inner = match node {
+            syntree::NodeOrToken::Node(node) => Some(node.children().with_trivia()),
+            syntree::NodeOrToken::Token(..) => None,
+        };
+
+        Self { inner }
     }
 
     /// Peek the next back node.
     fn peek_back(&self) -> Option<InternalNode<'a>> {
-        self.last
+        self.clone().next_back()
     }
 }
 
@@ -1350,29 +1358,13 @@ impl<'a> Iterator for Iter<'a> {
     type Item = InternalNode<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let node = self.first.take()?;
-
-        if Some(inner_id(&node)) == self.last.map(|n| inner_id(&n)) {
-            self.last = None;
-        } else {
-            self.first = node.next();
-        }
-
-        Some(node)
+        self.inner.as_mut()?.next()
     }
 }
 
 impl DoubleEndedIterator for Iter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        let node = self.last.take()?;
-
-        if Some(inner_id(&node)) == self.first.map(|n| inner_id(&n)) {
-            self.first = None;
-        } else {
-            self.last = node.prev();
-        }
-
-        Some(node)
+        self.inner.as_mut()?.next_back()
     }
 }
 
