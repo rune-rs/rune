@@ -756,7 +756,8 @@ impl DoubleEndedIterator for Stream<'_> {
 }
 
 /// The identifier of a node.
-#[derive(Debug)]
+#[derive(Debug, TryClone, Clone, Copy, PartialEq, Eq, Hash)]
+#[try_clone(crate, copy)]
 pub(crate) struct NodeId(InternalId);
 
 /// A node associated with a tree.
@@ -1004,8 +1005,21 @@ impl<'a> Node<'a> {
 
     /// Walk from the current node.
     #[cfg(feature = "fmt")]
-    pub(crate) fn walk_from(&self) -> impl Iterator<Item = Node<'a>> + '_ {
-        self.inner.walk_from().map(Node::new)
+    pub(crate) fn key(&self) -> NodeId {
+        NodeId(inner_id(&self.inner))
+    }
+
+    /// The node without children which the subtree ends with, which is the node
+    /// itself if it has none.
+    #[cfg(feature = "fmt")]
+    pub(crate) fn last_leaf(&self) -> Node<'a> {
+        let mut last = self.inner;
+
+        while let Some(child) = last.children().with_trivia().next_back() {
+            last = child;
+        }
+
+        Node::new(last)
     }
 
     /// Run the given parser.
@@ -1032,12 +1046,6 @@ impl<'a> Node<'a> {
     /// Test if the current node is whitespace.
     pub(crate) fn is_whitespace(&self) -> bool {
         matches!(self.inner.value().kind, Kind::Whitespace)
-    }
-
-    /// Test if the node has children.
-    #[cfg(feature = "fmt")]
-    pub(crate) fn has_children(&self) -> bool {
-        self.inner.has_children()
     }
 
     /// Find a node which matches the given kind.
