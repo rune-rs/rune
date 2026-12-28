@@ -3,10 +3,10 @@ use core::mem::take;
 use unicode_ident::is_xid_continue;
 
 use crate::alloc::prelude::*;
-use crate::alloc::{self, VecDeque};
+use crate::alloc::{self, HashMap, Vec, VecDeque};
 use crate::ast::{Kind, Span};
 use crate::compile::{Error, ErrorKind, FmtOptions, IndentStyle, Result, WithSpan};
-use crate::grammar::{Ignore, Node, Tree};
+use crate::grammar::{Ignore, Node, NodeId, Tree};
 use crate::{Diagnostics, SourceId};
 
 use super::{NL, NL_CHAR, TAB, WS};
@@ -221,6 +221,13 @@ pub(crate) struct Formatter<'a> {
     pub(super) declaration: bool,
     diagnostics: &'a mut Diagnostics,
     comments: VecDeque<Comment>,
+    /// Every node without children, in the order they were written.
+    ///
+    /// Walking forward from a token in the tree is linear in the number of its
+    /// sibling nodes, so what follows a node is looked up here instead.
+    leaves: Vec<Node<'a>>,
+    /// The index in `leaves` of each of them.
+    positions: HashMap<NodeId, usize>,
     /// Length of the output right after the last line comment was written.
     line_comment_end: usize,
     lines: usize,
@@ -249,6 +256,8 @@ impl<'a> Formatter<'a> {
             declaration,
             diagnostics,
             comments: VecDeque::new(),
+            leaves: Vec::new(),
+            positions: HashMap::new(),
             line_comment_end: 0,
             lines: 0,
             use_lines: false,
@@ -257,9 +266,29 @@ impl<'a> Formatter<'a> {
         }
     }
 
+    /// Index the nodes of the tree which is being formatted.
+    fn index(&mut self, tree: &'a Tree) -> Result<()> {
+        for node in tree.walk().filter(Node::is_empty) {
+            self.positions
+                .try_insert(node.key(), self.leaves.len())
+                .with_span(self.span)?;
+            self.leaves.try_push(node).with_span(self.span)?;
+        }
+
+        Ok(())
+    }
+
+    /// The index in `leaves` of what follows the given node.
+    fn after(&self, node: &Node<'a>) -> Result<usize> {
+        match self.positions.get(&node.last_leaf().key()) {
+            Some(at) => Ok(at + 1),
+            None => Err(Error::msg(self.span, "Node is not in the formatted tree")),
+        }
+    }
+
     /// Ignore the given node.
     pub(crate) fn ignore(&mut self, node: Node<'a>) -> Result<()> {
-        self.process_comments(node.walk_from())?;
+        self.process_comments(self.after(&node)?)?;
         Ok(())
     }
 
@@ -267,7 +296,7 @@ impl<'a> Formatter<'a> {
     pub(crate) fn write_owned(&mut self, node: Node<'a>) -> Result<()> {
         self.flush_whitespace(false)?;
         self.write_node(&node)?;
-        self.process_comments(node.walk_from())?;
+        self.process_comments(self.after(&node)?)?;
         Ok(())
     }
 
@@ -280,7 +309,7 @@ impl<'a> Formatter<'a> {
     /// formatted.
     pub(crate) fn write_raw(&mut self, node: Node<'a>) -> Result<()> {
         self.write_node(&node)?;
-        self.process_lines(node.walk_from())?;
+        self.process_lines(self.after(&node)?)?;
         Ok(())
     }
 
@@ -373,7 +402,8 @@ impl<'a> Formatter<'a> {
 
     /// Write leading comments.
     pub(super) fn flush_prefix_comments(&mut self, tree: &'a Tree) -> Result<()> {
-        self.process_comments(tree.walk())?;
+        self.index(tree)?;
+        self.process_comments(0)?;
         self.comments(Comments::Line)?;
         self.use_lines = self.lines > 0;
         Ok(())
@@ -453,14 +483,13 @@ impl<'a> Formatter<'a> {
         Ok(())
     }
 
-    fn process_comments<I>(&mut self, iter: I) -> Result<()>
-    where
-        I: IntoIterator<Item = Node<'a>>,
-    {
-        for node in iter {
-            if !node.has_children() && !self.write_comment(node)? {
+    fn process_comments(&mut self, mut at: usize) -> Result<()> {
+        while let Some(node) = self.leaves.get(at).cloned() {
+            if !self.write_comment(node)? {
                 break;
             }
+
+            at += 1;
         }
 
         Ok(())
@@ -471,14 +500,9 @@ impl<'a> Formatter<'a> {
     ///
     /// This is what [`Formatter::write_raw`] uses, since what it writes was
     /// written as it was, comments and all.
-    fn process_lines<I>(&mut self, iter: I) -> Result<()>
-    where
-        I: IntoIterator<Item = Node<'a>>,
-    {
-        for node in iter {
-            if node.has_children() {
-                continue;
-            }
+    fn process_lines(&mut self, mut at: usize) -> Result<()> {
+        while let Some(node) = self.leaves.get(at).cloned() {
+            at += 1;
 
             match node.kind() {
                 Kind::Comment | Kind::MultilineComment(..) | Kind::Shebang(..) => {}
