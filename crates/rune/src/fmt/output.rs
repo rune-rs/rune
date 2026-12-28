@@ -557,6 +557,12 @@ impl<'a> Formatter<'a> {
             self.lines = 0;
         }
 
+        // Anything written on the same line would become part of the comment.
+        if self.follows_line_comment() {
+            self.o.lines(self.options.indent, self.indent, 1)?;
+            self.ws = false;
+        }
+
         if self.ws {
             self.o.str(WS).with_span(self.span)?;
             self.ws = false;
