@@ -554,8 +554,8 @@ fn is_pat(p: &mut Parser<'_>) -> Result<bool> {
         K![_] => true,
         K!['('] => true,
         K!['['] => true,
-        K![-] => matches!(p.glued(1)?, K![number]),
-        K![#] => matches!(p.glued(1)?, K!['{']),
+        K![-] => matches!(p.nth(1)?, K![number]),
+        K![#] => matches!(p.nth(1)?, K!['{']),
         _ => false,
     })
 }
@@ -752,7 +752,7 @@ fn pat_start(p: &mut Parser<'_>, stack: &mut Vec<PatStep>, span: Span) -> Result
                 })
                 .with_span(span)?;
         }
-        K![#] if matches!(p.glued(1)?, K!['{']) => {
+        K![#] if matches!(p.nth(1)?, K!['{']) => {
             let c = p.checkpoint()?;
             p.bump()?;
             p.close_at(&c, AnonymousObjectKey)?;
@@ -807,7 +807,7 @@ fn is_expr_with(p: &mut Parser<'_>, brace: Brace, range: Range) -> Result<bool> 
         K![!] => true,
         K![&] => true,
         K![*] => true,
-        K!['label] => matches!(p.glued(1)?, K![:]),
+        K!['label] => matches!(p.nth(1)?, K![:]),
         Kind::Open(Delimiter::Empty) => true,
         K!['('] => true,
         K!['['] => true,
@@ -1656,8 +1656,8 @@ fn primary(
                 // A macro is invoked through any of the three delimiters, which
                 // are interchangeable since its input is a raw token stream
                 // either way.
-                K![!] if matches!(p.glued(1)?, K!['('] | K!['['] | K!['{']) => {
-                    let (matcher, close) = match p.glued(1)? {
+                K![!] if matches!(p.nth(1)?, K!['('] | K!['['] | K!['{']) => {
+                    let (matcher, close) = match p.nth(1)? {
                         K!['('] => (parens as fn(Kind) -> i32, K![')']),
                         K!['['] => (brackets as fn(Kind) -> i32, K![']']),
                         _ => (braces as fn(Kind) -> i32, K!['}']),
@@ -1748,7 +1748,7 @@ fn primary(
             )?;
             return Ok(Some(Task::Expr(inner)));
         }
-        K![-] if matches!(p.glued(1)?, K![number]) => {
+        K![-] if matches!(p.nth(1)?, K![number]) => {
             p.bump()?;
             p.bump()?;
             p.close_at(&c, Lit)?;
@@ -1914,7 +1914,7 @@ fn primary(
 
             return Err(p.error(c.span(), ErrorKind::msg(UNSUPPORTED_RANGE))?);
         }
-        K![#] if matches!(p.glued(1)?, K!['{']) => {
+        K![#] if matches!(p.nth(1)?, K!['{']) => {
             let key = p.checkpoint()?;
             p.bump()?;
             p.close_at(&key, AnonymousObjectKey)?;

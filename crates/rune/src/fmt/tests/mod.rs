@@ -1936,3 +1936,25 @@ fn line_comment_before_closing_token() {
         "#
     );
 }
+
+/// The compiler skips whitespace here, so the formatter must parse it the same
+/// way rather than split the expression into two.
+#[test]
+fn whitespace_inside_a_token_pair() {
+    assert_format!(
+        r#"
+        fn main() {
+            dbg! (1);
+            let a = # {b: 1};
+            x
+        }
+        "#,
+        r#"
+        fn main() {
+            dbg!(1);
+            let a = #{ b: 1 };
+            x
+        }
+        "#
+    );
+}
