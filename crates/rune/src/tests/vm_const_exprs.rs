@@ -364,3 +364,23 @@ fn test_const_fn_mutual_recursion() {
 
     assert_eq!(result, true);
 }
+
+/// Constant functions are shared between evaluations, so they have to survive
+/// an evaluation which fails.
+#[test]
+fn test_const_fn_after_failed_evaluation() {
+    let mut diagnostics = Default::default();
+    let source = "const fn f(n) { 10 / n } const A = f(0); const B = f(0); 0";
+    let _ = crate::tests::compile_helper(source, &mut diagnostics).unwrap_err();
+
+    let errors = diagnostics
+        .into_diagnostics()
+        .into_iter()
+        .filter_map(|d| match d {
+            rune::diagnostics::Diagnostic::Fatal(e) => Some(e.to_string()),
+            _ => None,
+        })
+        .collect::<rust_alloc::vec::Vec<_>>();
+
+    assert_eq!(errors, ["Division by zero", "Division by zero"]);
+}

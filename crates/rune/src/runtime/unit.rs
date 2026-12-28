@@ -71,32 +71,32 @@ assert_impl!(Unit<DefaultStorage>: Send + Sync);
 #[try_clone(bound = {S: TryClone})]
 pub struct Logic<S = DefaultStorage> {
     /// Storage for the unit.
-    storage: S,
+    pub(crate) storage: S,
     /// Where functions are located in the collection of instructions.
-    functions: hash::Map<UnitFn>,
+    pub(crate) functions: hash::Map<UnitFn>,
     /// Static strings.
-    static_strings: Vec<Arc<StaticString>>,
+    pub(crate) static_strings: Vec<Arc<StaticString>>,
     /// A static byte string.
-    static_bytes: Vec<Vec<u8>>,
+    pub(crate) static_bytes: Vec<Vec<u8>>,
     /// Slots used for object keys.
     ///
     /// This is used when an object is used in a pattern match, to avoid having
     /// to send the collection of keys to the virtual machine.
     ///
     /// All keys are sorted with the default string sort.
-    static_object_keys: Vec<Box<[String]>>,
+    pub(crate) static_object_keys: Vec<Box<[String]>>,
     /// Drop sets.
-    drop_sets: Vec<Arc<[Address]>>,
+    pub(crate) drop_sets: Vec<Arc<[Address]>>,
     /// Runtime information for types.
-    rtti: hash::Map<Arc<Rtti>>,
+    pub(crate) rtti: hash::Map<Arc<Rtti>>,
     /// Named constants
-    constants: hash::Map<ConstValueBuf>,
+    pub(crate) constants: hash::Map<ConstValueBuf>,
     /// Initializers for statics declared in this unit, indexed by slot.
     ///
     /// A slot without an initializer has to be assigned before it can be read.
-    globals: Vec<Option<ConstValueBuf>>,
+    pub(crate) globals: Vec<Option<ConstValueBuf>>,
     /// Maps the type hash of a static item to the slot it has been assigned.
-    globals_rev: hash::Map<usize>,
+    pub(crate) globals_rev: hash::Map<usize>,
 }
 
 impl<S> crate::runtime::LookupRtti for Unit<S> {
@@ -147,6 +147,12 @@ impl<S> Unit<S> {
             },
             debug,
         }
+    }
+
+    /// Take the unit data.
+    #[inline]
+    pub(crate) fn into_logic(self) -> Logic<S> {
+        self.logic
     }
 
     /// Access unit data.

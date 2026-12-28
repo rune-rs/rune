@@ -2,7 +2,7 @@
 //!
 //! Constants are not interpreted. They are compiled - by the same assembler
 //! which compiles everything else - into an interior [`UnitBuilder`] which is
-//! then snapshot into a [`Unit`] and executed by a [`Vm`].
+//! then lent to a [`Unit`] and executed by a [`Vm`].
 //!
 //! The interior unit is kept for the duration of the compilation. Constant
 //! functions are assembled into it once and called as ordinary functions, so a
@@ -388,7 +388,7 @@ fn assemble<'hir>(
     unit.new_const_function(location, hash, args, asm, storage, size)
 }
 
-/// Snapshot the interior unit and execute the given entry point in it.
+/// Lend the interior unit to a virtual machine and execute the given entry point in it.
 fn run(
     q: &mut Query<'_, '_>,
     cu: &mut ConstUnit,
@@ -405,13 +405,24 @@ fn run(
         }
     };
 
-    let storage = cu.storage.try_clone().with_span(span)?;
-    let unit = Arc::try_new(cu.unit.snapshot(storage).with_span(span)?).with_span(span)?;
+    let storage = take(&mut cu.storage);
+    let mut unit = Arc::try_new(cu.unit.lend(storage)).with_span(span)?;
 
-    let mut vm = Vm::new(runtime, unit);
+    let mut vm = Vm::new(runtime, unit.clone());
     let budget = q.options.const_budget;
+    let result = budget::with(budget, || vm.call(hash, args)).call();
+    drop(vm);
 
-    match budget::with(budget, || vm.call(hash, args)).call() {
+    // The returned value or error can still refer to the unit, in which case
+    // its content has to be copied back.
+    let unit = match Arc::get_mut(&mut unit) {
+        Some(unit) => take(unit),
+        None => (*unit).try_clone().with_span(span)?,
+    };
+
+    cu.storage = cu.unit.restore(unit);
+
+    match result {
         Ok(value) => Ok(value),
         // A constant which does not terminate halts the machine rather than
         // erroring, so it is reported as the budget being spent instead of as
