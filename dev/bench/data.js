@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798345799572,
+  "lastUpdate": 1798433858483,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -38053,6 +38053,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 658,
             "range": "± 4",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "DaniilPak",
+            "username": "DaniilPak",
+            "email": "101089638+DaniilPak@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "b98baafff86fbf951e30ca5548085f06d88ebe7d",
+          "message": "Allow `..` at the start and in the middle of sequence patterns\n\nPatterns such as `[1, .., 6]` were rejected, because the lowering expected the\nclosing delimiter right after the `..`. Items after it are now found from the\nend, or by index where the number of fields is known when compiling.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T03:37:33Z",
+          "url": "https://github.com/rune-rs/rune/commit/b98baafff86fbf951e30ca5548085f06d88ebe7d"
+        },
+        "date": 1798433856981,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 11302092,
+            "range": "± 246783",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 6304346,
+            "range": "± 374953",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1116,
+            "range": "± 13",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1929,
+            "range": "± 47",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 246797,
+            "range": "± 4230",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1538082,
+            "range": "± 17660",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 376559035,
+            "range": "± 1532222",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 334979722,
+            "range": "± 1605811",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 16258309,
+            "range": "± 228345",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 38683157,
+            "range": "± 646486",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 849260,
+            "range": "± 31959",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 9149431,
+            "range": "± 74947",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 50606991,
+            "range": "± 1171836",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 7766908,
+            "range": "± 67578",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 331074,
+            "range": "± 6747",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 3402067,
+            "range": "± 15218",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 543,
+            "range": "± 3",
             "unit": "ns/iter"
           }
         ]
