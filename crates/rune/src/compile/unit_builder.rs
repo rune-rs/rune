@@ -4,6 +4,7 @@
 //! metadata like function locations.
 
 use core::fmt;
+use core::mem::take;
 
 use crate::alloc::fmt::TryWrite;
 use crate::alloc::prelude::*;
@@ -194,31 +195,45 @@ impl UnitBuilder {
         ))
     }
 
-    /// Build a runtime unit out of the builder without consuming it.
+    /// Move the content of the builder into a runtime unit, leaving it empty
+    /// until [`UnitBuilder::restore`] is called.
     ///
-    /// This is what makes it possible to execute a unit which is still being
-    /// built, which constant evaluation relies on - it compiles the constant
-    /// into an interior unit and has to run it while the outer compilation is
-    /// still in progress.
+    /// Constant evaluation compiles each constant into an interior unit and has
+    /// to run it while the outer compilation is still in progress. The content
+    /// is moved rather than copied, since a copy per evaluation is quadratic in
+    /// the number of constants.
     ///
     /// Debug information is deliberately not included. The caller of a constant
-    /// evaluation already knows the span it is evaluating, and copying the debug
-    /// info of the interior unit for every evaluation is not worth what it adds
-    /// to the diagnostic.
-    pub(crate) fn snapshot<S>(&self, storage: S) -> alloc::Result<Unit<S>> {
-        Ok(Unit::new(
+    /// evaluation already knows the span it is evaluating.
+    pub(crate) fn lend<S>(&mut self, storage: S) -> Unit<S> {
+        Unit::new(
             storage,
-            self.functions.try_clone()?,
-            self.static_strings.try_clone()?,
-            self.static_bytes.try_clone()?,
-            self.static_object_keys.try_clone()?,
-            self.drop_sets.try_clone()?,
-            self.rtti.try_clone()?,
+            take(&mut self.functions),
+            take(&mut self.static_strings),
+            take(&mut self.static_bytes),
+            take(&mut self.static_object_keys),
+            take(&mut self.drop_sets),
+            take(&mut self.rtti),
             None,
-            self.constants.try_clone()?,
-            self.globals.try_clone()?,
-            self.globals_rev.try_clone()?,
-        ))
+            take(&mut self.constants),
+            take(&mut self.globals),
+            take(&mut self.globals_rev),
+        )
+    }
+
+    /// Take back the content moved out by [`UnitBuilder::lend`].
+    pub(crate) fn restore<S>(&mut self, unit: Unit<S>) -> S {
+        let logic = unit.into_logic();
+        self.functions = logic.functions;
+        self.static_strings = logic.static_strings;
+        self.static_bytes = logic.static_bytes;
+        self.static_object_keys = logic.static_object_keys;
+        self.drop_sets = logic.drop_sets;
+        self.rtti = logic.rtti;
+        self.constants = logic.constants;
+        self.globals = logic.globals;
+        self.globals_rev = logic.globals_rev;
+        logic.storage
     }
 
     /// Get the slot assigned to the static item with the given type hash,
