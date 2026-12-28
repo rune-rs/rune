@@ -1922,3 +1922,17 @@ fn fmt_impl_constants() {
         "#
     );
 }
+
+#[test]
+fn line_comment_before_closing_token() {
+    assert_format!(
+        r#"
+        struct X { // empty
+        }
+        "#,
+        r#"
+        struct X { // empty
+        }
+        "#
+    );
+}
