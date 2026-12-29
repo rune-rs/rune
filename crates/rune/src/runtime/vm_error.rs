@@ -754,6 +754,10 @@ pub(crate) enum VmErrorKind {
     ConstNotSupported {
         actual: TypeInfo,
     },
+    /// A cycle was encountered while evaluating a constant.
+    ConstCycle,
+    /// A constant value cannot be used as a pattern.
+    UnsupportedConstPattern,
     MissingInterfaceEnvironment,
     ExpectedExitedExecutionState {
         actual: ExecutionState,
@@ -1032,6 +1036,12 @@ impl fmt::Display for VmErrorKind {
             ),
             VmErrorKind::ConstNotSupported { actual } => {
                 write!(f, "Type `{actual}` can't be converted to a constant value")
+            }
+            VmErrorKind::ConstCycle => {
+                write!(f, "Constant cycle detected")
+            }
+            VmErrorKind::UnsupportedConstPattern => {
+                write!(f, "Unsupported constant value in pattern")
             }
             VmErrorKind::MissingInterfaceEnvironment => {
                 write!(f, "Missing interface environment")

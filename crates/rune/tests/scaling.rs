@@ -119,4 +119,5 @@ cases! {
     compile_vector => compile(vector),
     compile_lets => compile(lets),
     compile_calls => compile(calls),
+    compile_consts => compile(consts),
 }

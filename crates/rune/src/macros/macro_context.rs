@@ -6,13 +6,12 @@ use crate::alloc;
 use crate::alloc::Vec;
 use crate::ast;
 use crate::ast::{OptionSpanned, Span};
-use crate::compile::{self, ErrorKind, ItemMeta};
+use crate::compile::{self, ErrorKind};
 use crate::grammar::ws;
 use crate::indexing::Indexer;
 use crate::internal_macros::resolve_context;
 use crate::macros::{IntoLit, ToTokens, TokenStream};
 use crate::parse::{Parse, Parser, Resolve};
-use crate::runtime::Value;
 use crate::{Source, SourceId};
 
 /// Construct an empty macro context which can be used for testing.
@@ -43,7 +42,7 @@ where
     use crate::indexing::{IndexItem, Items, Scopes};
     use crate::macros::Storage;
     use crate::query::Query;
-    use crate::shared::{Consts, Gen};
+    use crate::shared::Gen;
     use crate::support::Message;
     use crate::{Context, Diagnostics, Item, Options, Sources};
 
@@ -51,7 +50,6 @@ where
     let prelude = Prelude::default();
     let gen = Gen::default();
     let const_arena = hir::Arena::new();
-    let mut consts = Consts::default();
     let mut storage = Storage::default();
     let mut sources = Sources::default();
     let mut pool = Pool::new().context(Message::AllocatingPool)?;
@@ -66,7 +64,6 @@ where
         &mut unit,
         &prelude,
         &const_arena,
-        &mut consts,
         &mut storage,
         &mut sources,
         &mut pool,
@@ -85,11 +82,6 @@ where
     let (root_id, root_mod_id) = query
         .insert_root_mod(source_id, Span::empty())
         .context(Message::InsertingRootModule)?;
-
-    let item_meta = query
-        .item_for("root item", root_id)
-        .map_err(|error| crate::compile::Error::new(Span::empty(), error))
-        .context(Message::LookingUpRootItem)?;
 
     let tree = Rc::default();
 
@@ -110,7 +102,6 @@ where
     let mut cx = MacroContext {
         macro_span: Span::empty(),
         input_span: Span::empty(),
-        item_meta,
         idx: &mut idx,
     };
 
@@ -123,8 +114,6 @@ pub struct MacroContext<'a, 'b, 'arena> {
     pub(crate) macro_span: Span,
     /// Macro span of the input.
     pub(crate) input_span: Span,
-    /// The item where the macro is being evaluated.
-    pub(crate) item_meta: ItemMeta,
     /// Indexer.
     pub(crate) idx: &'a mut Indexer<'b, 'arena>,
 }
@@ -149,7 +138,6 @@ impl<'a, 'b, 'arena> MacroContext<'a, 'b, 'arena> {
     /// # Examples
     ///
     /// ```
-    /// # use because::Context as _;
     /// # use rune::support::*;
     /// use rune::ast;
     /// use rune::macros::{self, quote};
@@ -159,10 +147,7 @@ impl<'a, 'b, 'arena> MacroContext<'a, 'b, 'arena> {
     ///
     ///     let mut p = cx.parser(&stream, cx.input_span());
     ///     let expr = p.parse_all::<ast::Expr>()?;
-    ///     let value = cx.eval(&expr)?;
-    ///
-    ///     let integer = value.as_integer::<u32>().context(Message::ConvertingToInteger)?;
-    ///     assert_eq!(3, integer);
+    ///     assert!(matches!(expr, ast::Expr::Binary(..)));
     ///     Ok(())
     /// })?;
     /// # Ok::<_, rune::support::Error>(())
@@ -198,9 +183,6 @@ impl<'a, 'b, 'arena> MacroContext<'a, 'b, 'arena> {
     ///
     ///     let exprs = cx.exprs(&stream)?;
     ///     assert_eq!(exprs.len(), 2);
-    ///
-    ///     let value = cx.eval_stream(&exprs[1])?;
-    ///     assert_eq!(value.as_integer::<u32>()?, 3);
     ///     Ok(())
     /// })?;
     /// # Ok::<_, rune::support::Error>(())
@@ -255,79 +237,10 @@ impl<'a, 'b, 'arena> MacroContext<'a, 'b, 'arena> {
         Ok(exprs)
     }
 
-    /// Evaluate the tokens of an expression as a constant.
-    ///
-    /// This is [`MacroContext::eval`] over the tokens an expression was
-    /// written as, which is what a macro that split its input with
-    /// [`MacroContext::exprs`] holds.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use rune::support::*;
-    /// use rune::macros::{self, quote};
-    ///
-    /// macros::test(|cx| {
-    ///     let stream = quote!(1 + 2).into_token_stream(cx)?;
-    ///
-    ///     let value = cx.eval_stream(&stream)?;
-    ///     assert_eq!(value.as_integer::<u32>()?, 3);
-    ///     Ok(())
-    /// })?;
-    /// # Ok::<_, rune::support::Error>(())
-    /// ```
-    pub fn eval_stream(&mut self, stream: &TokenStream) -> compile::Result<Value> {
-        self.eval_stream_as(stream, "Expression")
-    }
-
-    /// Evaluate a token stream as a constant expression, as
-    /// [`MacroContext::eval_stream`] does, describing it as `what` if it turns
-    /// out not to be constant.
-    pub(crate) fn eval_stream_as(
-        &mut self,
-        stream: &TokenStream,
-        what: &'static str,
-    ) -> compile::Result<Value> {
-        let span = self.stream_span(stream);
-        crate::compile::const_eval::eval_stream(self, stream, span, what)
-    }
-
     /// The span of a token stream, which is the span of the input the macro
     /// was called with if the stream is empty.
     pub(crate) fn stream_span(&self, stream: &TokenStream) -> Span {
         stream.option_span().unwrap_or(self.input_span)
-    }
-
-    /// Evaluate the given target as a constant expression.
-    ///
-    /// # Panics
-    ///
-    /// This will panic if it's called outside of a macro context.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use because::Context as _;
-    /// # use rune::support::*;
-    /// use rune::ast;
-    /// use rune::macros::{self, quote};
-    /// use rune::parse::{Parser};
-    ///
-    /// macros::test(|cx| {
-    ///     let stream = quote!(1 + 2).into_token_stream(cx)?;
-    ///
-    ///     let mut p = Parser::from_token_stream(&stream, cx.input_span());
-    ///     let expr = p.parse_all::<ast::Expr>()?;
-    ///     let value = cx.eval(&expr)?;
-    ///
-    ///     let integer = value.as_integer::<u32>().context(Message::ConvertingToInteger)?;
-    ///     assert_eq!(3, integer);
-    ///     Ok(())
-    /// })?;
-    /// # Ok::<_, rune::support::Error>(())
-    /// ```
-    pub fn eval(&mut self, target: &ast::Expr) -> compile::Result<Value> {
-        crate::compile::const_eval::eval_ast(self, target)
     }
 
     /// Construct a new literal from within a macro context.

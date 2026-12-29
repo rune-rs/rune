@@ -884,14 +884,6 @@ fn std_macro_input_is_not_a_syntax_tree() {
         cases.push(format!("assert_ne!({arg}, {arg}, \"{{}}\", {arg});"));
         cases.push(format!("dbg!({arg});"));
         cases.push(format!("let s = stringify!({arg});"));
-        // The format string is evaluated as a constant, so it nests too -
-        // within `max-const-depth`, which bounds a constant however it was
-        // written.
-        cases.push(format!(
-            "println!({}\"x\"{});",
-            "(".repeat(64),
-            ")".repeat(64)
-        ));
     }
 
     for source in cases {
@@ -1016,33 +1008,6 @@ fn parse_expr_module() -> Result<Module, ContextError> {
     let mut m = Module::with_crate("tests")?;
     m.macro_meta(parse_expr)?;
     Ok(m)
-}
-
-/// `MacroContext::eval` evaluates an expression a macro has parsed out of its
-/// own input. The expression is re-parsed by the grammar and lowered by the
-/// same passes as everything else, so what it evaluates is walked over their
-/// work stacks rather than over the native stack.
-#[test]
-fn macro_eval_is_bounded() {
-    let mut arg = String::from("\"x\"");
-
-    for _ in 1..MAX_AST_DEPTH / 2 {
-        arg.push_str(" + \"x\"");
-    }
-
-    let source = format!("println!({arg});");
-    build(&source, &options(usize::MAX)).expect("Source should compile");
-
-    // `max-depth` bounds the work stacks the evaluated expression is walked
-    // over, so it is reported before the evaluation gets that far.
-    let error = build(&source, &options(4)).expect_err("Should exceed the depth limit");
-    assert!(
-        matches!(
-            error,
-            ErrorKind::MaxNesting { max: 4 } | ErrorKind::MaxDepth { max: 4 }
-        ),
-        "{error:?}"
-    );
 }
 
 /// Imports nest through groups, which the grammar walks over an explicit stack.
@@ -1842,45 +1807,28 @@ fn nested_generics_are_bounded() {
 /// on each other is bounded, and exceeding it is a diagnostic.
 #[test]
 fn item_recursion_is_bounded() {
-    // A constant which is defined in terms of the one before it.
+    // A long chain of constants defined in terms of the previous one is
+    // assembled flat into one unit and evaluated lazily without recursing on
+    // the compiler stack.
     let mut source = String::from("const A0 = 1;");
 
     for i in 1..3000 {
         source.push_str(&format!("const A{i} = A{}; ", i - 1));
     }
 
-    source.push_str("let a = A2999;");
+    source.push_str("A2999");
 
-    let error = build(&source, &options(usize::MAX)).expect_err("Should exceed the limit");
-    assert!(
-        matches!(error, ErrorKind::ItemRecursionLimit { .. }),
-        "{error:?}"
-    );
+    let value: i64 = eval_deep(&source);
+    assert_eq!(value, 1);
 
-    // The same through constant functions, which are assembled once each and
-    // therefore have to be built before whatever calls them can be.
+    // The same through constant functions.
     let mut source = String::from("const fn f0() { 1 }");
 
     for i in 1..3000 {
         source.push_str(&format!("const fn f{i}() {{ f{}() }} ", i - 1));
     }
 
-    source.push_str("const A = f2999(); let a = A;");
-
-    let error = build(&source, &options(usize::MAX)).expect_err("Should exceed the limit");
-    assert!(
-        matches!(error, ErrorKind::ItemRecursionLimit { .. }),
-        "{error:?}"
-    );
-
-    // A chain within the limit is still built.
-    let mut source = String::from("const A0 = 1;");
-
-    for i in 1..4 {
-        source.push_str(&format!("const A{i} = A{}; ", i - 1));
-    }
-
-    source.push_str("A3");
+    source.push_str("const A = f2999(); A");
 
     let value: i64 = eval_deep(&source);
     assert_eq!(value, 1);

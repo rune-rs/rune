@@ -2,20 +2,17 @@ use core::cell::RefCell;
 use core::mem::take;
 use core::ops::{Deref, DerefMut};
 
-use rust_alloc::rc::Rc;
-
 use crate::alloc::borrow::Cow;
 use crate::alloc::prelude::*;
 use crate::alloc::{self, BTreeMap, HashSet, VecDeque};
 use crate::alloc::{hash_map, HashMap};
 use crate::ast;
 use crate::ast::{Span, Spanned};
-use crate::compile::const_eval::{self, Entry};
 use crate::compile::context::ContextMeta;
 use crate::compile::{
-    self, meta, CompileVisitor, ConstUnit, Doc, DynLocation, ErrorKind, ImportStep, ItemId,
-    ItemMeta, Located, Location, MetaError, ModId, ModMeta, Names, Pool, Prelude, SourceLoader,
-    SourceMeta, UnitBuilder, Visibility, WithSpan,
+    self, meta, CompileVisitor, Doc, DynLocation, ErrorKind, ImportStep, ItemId, ItemMeta, Located,
+    Location, MetaError, ModId, ModMeta, Names, Pool, Prelude, SourceLoader, SourceMeta,
+    UnitBuilder, Visibility, WithSpan,
 };
 use crate::grammar::{Ignore, Node, Stream};
 use crate::hir;
@@ -27,13 +24,12 @@ use crate::macros::Storage;
 use crate::parse::{NonZeroId, Resolve};
 #[cfg(feature = "doc")]
 use crate::runtime::Call;
-use crate::runtime::{ConstValue, ConstValueBuf, UnitConstContext};
-use crate::shared::{Consts, Gen};
+use crate::runtime::{ConstValue, ConstValueBuf};
+use crate::shared::Gen;
 use crate::{Context, Diagnostics, Hash, Item, ItemBuf, Options, SourceId, Sources};
 
 use super::{
-    Build, BuildEntry, ConstFn, DeferEntry, ExpandedMacro, GenericsParameters, Named2, Named2Kind,
-    Used,
+    Build, BuildEntry, DeferEntry, ExpandedMacro, GenericsParameters, Named2, Named2Kind, Used,
 };
 
 enum ContextMatch<'this, 'm> {
@@ -54,7 +50,7 @@ enum ContextMatch<'this, 'm> {
 const MAX_ITEM_RECURSION: usize = 8;
 
 #[derive(Default)]
-pub(crate) struct QueryInner<'arena> {
+pub(crate) struct QueryInner {
     /// Scratch space for parsing numbers.
     pub(crate) scratch: RefCell<String>,
     /// How deeply the item being built depends on other items which have to be
@@ -63,35 +59,36 @@ pub(crate) struct QueryInner<'arena> {
     /// See [`MAX_ITEM_RECURSION`].
     item_depth: usize,
     /// Resolved meta about every single item during a compilation.
-    meta: HashMap<(ItemId, Hash), meta::Meta>,
+    pub(crate) meta: HashMap<(ItemId, Hash), meta::Meta>,
     /// Build queue.
     pub(crate) queue: VecDeque<BuildEntry>,
     /// Set of used items.
-    used: HashSet<ItemId>,
+    pub(crate) used: HashSet<ItemId>,
     /// Indexed items that can be queried for, which will queue up for them to
     /// be compiled.
-    indexed: BTreeMap<ItemId, Vec<indexing::Entry>>,
-    /// Compiled constant functions.
-    const_fns: HashMap<ItemId, Rc<ConstFn<'arena>>>,
-    /// Constant functions whose body is currently being lowered.
-    ///
-    /// The body of a constant function may call the function itself, or another
-    /// constant function which calls back into it. Its metadata does not depend
-    /// on its body, so it is answered for out of this set while the body is
-    /// being lowered rather than by building the item again, which is what it
-    /// is already in the middle of doing.
-    const_lowering: HashSet<ItemId>,
-    /// The interior unit constants are compiled into and evaluated in.
-    pub(crate) const_unit: ConstUnit,
-    /// Constant functions which have been assembled into `const_unit`, or are
-    /// queued to be.
-    pub(crate) const_queued: HashSet<ItemId>,
-    /// Constant functions which are queued to be assembled into `const_unit`.
-    pub(crate) const_pending: Vec<ItemId>,
+    pub(crate) indexed: BTreeMap<ItemId, Vec<indexing::Entry>>,
+    /// Indexed constant items (`const`, `const {}`, `const fn`, and `static`
+    /// items with initializers) collected during indexing so constant
+    /// compilation does not scan `indexed`.
+    pub(crate) indexed_consts: Vec<(Location, ItemId)>,
+    /// Indexed script type items (`struct`, `enum`, and variants) collected
+    /// during indexing so constant compilation can register their RTTI without
+    /// scanning `indexed` or `meta`.
+    pub(crate) indexed_types: Vec<(Location, ItemId)>,
+    /// Runtime definitions of `const fn` items, queued if referenced from
+    /// runtime code or exported.
+    pub(crate) const_fns: HashMap<ItemId, (ItemMeta, indexing::Function)>,
+    /// The const item or `const fn` currently being lowered in the const pass.
+    pub(crate) const_building: Option<ItemId>,
+    /// Dependency edges between const items and `const fn`s recorded during
+    /// const lowering so transitive usage is preserved for unused warnings.
+    pub(crate) const_deps: HashMap<ItemId, Vec<ItemId>>,
+    /// Const items and `const fn`s to check for `not_used` warnings.
+    pub(crate) const_items: Vec<ItemMeta>,
     /// Indexed constant values.
-    constants: HashMap<Hash, ConstValueBuf>,
+    pub(crate) constants: HashMap<Hash, ConstValueBuf>,
     /// Initializers of indexed static items, for those which have one.
-    static_inits: HashMap<Hash, ConstValueBuf>,
+    pub(crate) static_inits: HashMap<Hash, ConstValueBuf>,
     /// Statics which have been declared with the build rather than by a source.
     declared_statics: HashSet<ItemId>,
     /// The result of internally resolved macros.
@@ -109,7 +106,7 @@ pub(crate) struct QueryInner<'arena> {
     pub(crate) defer_queue: VecDeque<DeferEntry>,
 }
 
-impl QueryInner<'_> {
+impl QueryInner {
     /// Get a constant value but only from the dynamic query system.
     pub(crate) fn get_const_value(&self, hash: Hash) -> Option<&ConstValue> {
         Some(self.constants.get(&hash)?)
@@ -170,8 +167,6 @@ pub(crate) struct Query<'a, 'arena> {
     pub(crate) prelude: &'a Prelude,
     /// Arena used for constant contexts.
     pub(crate) const_arena: &'arena hir::Arena,
-    /// Cache of constants that have been expanded.
-    pub(crate) consts: &'a mut Consts,
     /// Storage associated with the query.
     pub(crate) storage: &'a mut Storage,
     /// Sources available.
@@ -193,7 +188,7 @@ pub(crate) struct Query<'a, 'arena> {
     /// Native context.
     pub(crate) context: &'a Context,
     /// Inner state of the query engine.
-    pub(crate) inner: &'a mut QueryInner<'arena>,
+    pub(crate) inner: &'a mut QueryInner,
 }
 
 impl<'a, 'arena> Query<'a, 'arena> {
@@ -202,7 +197,6 @@ impl<'a, 'arena> Query<'a, 'arena> {
         unit: &'a mut UnitBuilder,
         prelude: &'a Prelude,
         const_arena: &'arena hir::Arena,
-        consts: &'a mut Consts,
         storage: &'a mut Storage,
         sources: &'a mut Sources,
         pool: &'a mut Pool,
@@ -213,13 +207,12 @@ impl<'a, 'arena> Query<'a, 'arena> {
         args: &'a [String],
         gen: &'a Gen,
         context: &'a Context,
-        inner: &'a mut QueryInner<'arena>,
+        inner: &'a mut QueryInner,
     ) -> Self {
         Self {
             unit,
             prelude,
             const_arena,
-            consts,
             storage,
             sources,
             pool,
@@ -240,7 +233,6 @@ impl<'a, 'arena> Query<'a, 'arena> {
             unit: self.unit,
             prelude: self.prelude,
             const_arena: self.const_arena,
-            consts: self.consts,
             storage: self.storage,
             pool: self.pool,
             sources: self.sources,
@@ -267,7 +259,6 @@ impl<'a, 'arena> Query<'a, 'arena> {
             unit,
             prelude: self.prelude,
             const_arena: self.const_arena,
-            consts: self.consts,
             storage: self.storage,
             pool: self.pool,
             sources: self.sources,
@@ -679,6 +670,10 @@ impl<'a, 'arena> Query<'a, 'arena> {
 
     /// Get an expanded macro.
     pub(crate) fn take_expanded_macro(&mut self, id: NonZeroId) -> Option<ExpandedMacro> {
+        if self.inner.const_building.is_some() {
+            return self.inner.expanded_macros.get(&id).cloned();
+        }
+
         self.inner.expanded_macros.remove(&id)
     }
 
@@ -700,7 +695,7 @@ impl<'a, 'arena> Query<'a, 'arena> {
     }
 
     /// The source an item was declared in.
-    fn source_meta(&self, item_meta: &ItemMeta) -> alloc::Result<SourceMeta> {
+    pub(crate) fn source_meta(&self, item_meta: &ItemMeta) -> alloc::Result<SourceMeta> {
         Ok(SourceMeta {
             location: item_meta.location,
             #[cfg(feature = "std")]
@@ -710,37 +705,6 @@ impl<'a, 'arena> Query<'a, 'arena> {
                 .map(|p| p.try_into())
                 .transpose()?,
         })
-    }
-
-    /// Build the metadata of a constant function out of its item alone.
-    ///
-    /// A constant function carries nothing in its metadata which is derived
-    /// from its body, so this produces the same metadata as building the item
-    /// does, and can answer for one which is still being built.
-    fn const_fn_meta(&self, item: ItemId) -> Result<meta::Meta, compile::ErrorKind> {
-        let item_meta = self.item_for("constant function", item)?;
-
-        Ok(meta::Meta {
-            context: false,
-            hash: self.pool.item_type_hash(item),
-            item_meta,
-            kind: meta::Kind::ConstFn,
-            source: Some(self.source_meta(&item_meta)?),
-            parameters: Hash::EMPTY,
-        })
-    }
-
-    /// Get the constant function associated with the opaque.
-    pub(crate) fn const_fn_for(&self, id: ItemId) -> Result<Rc<ConstFn<'a>>, compile::ErrorKind> {
-        let Some(const_fn) = self.inner.const_fns.get(&id) else {
-            let m = try_format!(
-                "missing constant function {} for id {id}",
-                self.pool.item(id)
-            );
-            return Err(compile::ErrorKind::msg(m));
-        };
-
-        Ok(const_fn.clone())
     }
 
     /// Index the given entry. It is not allowed to overwrite other entries.
@@ -762,6 +726,23 @@ impl<'a, 'arena> Query<'a, 'arena> {
 
         self.insert_name(entry.item_meta.item)
             .with_span(entry.item_meta.location.span)?;
+
+        if matches!(
+            entry.indexed,
+            Indexed::ConstExpr(_) | Indexed::ConstBlock(_) | Indexed::ConstFn(_)
+        ) || matches!(&entry.indexed, Indexed::Static(s) if s.init.is_some())
+        {
+            self.inner
+                .indexed_consts
+                .try_push((entry.item_meta.location, entry.item_meta.item))?;
+        } else if matches!(
+            entry.indexed,
+            Indexed::Enum | Indexed::Variant(_) | Indexed::Struct(_)
+        ) {
+            self.inner
+                .indexed_types
+                .try_push((entry.item_meta.location, entry.item_meta.item))?;
+        }
 
         self.inner
             .indexed
@@ -878,7 +859,7 @@ impl<'a, 'arena> Query<'a, 'arena> {
     pub(crate) fn index_const_fn(
         &mut self,
         item_meta: ItemMeta,
-        const_fn: indexing::ConstFn,
+        const_fn: indexing::Function,
     ) -> compile::Result<()> {
         tracing::trace!(item = ?self.pool.item(item_meta.item));
 
@@ -971,96 +952,42 @@ impl<'a, 'arena> Query<'a, 'arena> {
         Ok(())
     }
 
-    /// Register metadata with the unit being compiled, and with the interior
-    /// unit constants are evaluated in.
-    ///
-    /// Both need to see it. The interior unit cannot construct or match a type
-    /// whose runtime type information it was never given, and metadata is only
-    /// ever registered once - when the item is first queried for.
+    /// Register metadata with the unit being compiled.
     fn insert_unit_meta(&mut self, span: &dyn Spanned, meta: &meta::Meta) -> compile::Result<()> {
         self.unit
-            .insert_meta(span, meta, self.pool, self.inner, self.options.debug_info)?;
-
-        let mut const_unit = take(&mut self.inner.const_unit);
-        let result = const_unit.insert_meta(span, meta, self.pool, self.inner);
-        self.inner.const_unit = const_unit;
-        result
+            .insert_meta(span, meta, self.pool, self.inner, self.options.debug_info)
     }
 
-    /// Evaluate a constant, returning the value it produced.
-    fn const_eval(
-        &mut self,
-        location: Location,
-        span: &dyn Spanned,
-        entry: Entry<'_>,
-    ) -> compile::Result<ConstValueBuf> {
-        let value = const_eval::eval(self, location, span, entry, Vec::new())?;
-        Ok(crate::from_value(value).with_span(span)?)
-    }
+    /// Mark const items and `const fn`s transitively referenced from used
+    /// items and queue `Build::Unused` for the remaining private ones.
+    pub(crate) fn queue_unused_consts(&mut self) -> alloc::Result<bool> {
+        let mut work = self.inner.used.iter().copied().try_collect::<Vec<_>>()?;
 
-    /// Evaluate the constant belonging to the given item, caching its value and
-    /// detecting cycles between constants while doing so.
-    fn const_eval_item(
-        &mut self,
-        item_meta: ItemMeta,
-        span: &dyn Spanned,
-        entry: Entry<'_>,
-    ) -> compile::Result<ConstValueBuf> {
-        if let Some(const_value) = self.consts.get(item_meta.item) {
-            return Ok(const_value.try_to_owned()?);
-        }
-
-        if !self.consts.mark(item_meta.item)? {
-            return Err(compile::Error::new(span, ErrorKind::ConstCycle));
-        }
-
-        let const_value = self.const_eval(item_meta.location, span, entry)?;
-
-        if self
-            .consts
-            .insert(item_meta.item, const_value.try_clone()?)?
-            .is_some()
-        {
-            return Err(compile::Error::new(span, ErrorKind::ConstCycle));
-        }
-
-        Ok(const_value)
-    }
-
-    /// Call the constant function with the given item and arguments.
-    pub(crate) fn const_eval_call(
-        &mut self,
-        span: &dyn Spanned,
-        id: ItemId,
-        args: &[ConstValueBuf],
-    ) -> compile::Result<ConstValueBuf> {
-        let const_fn = self.const_fn_for(id).with_span(span)?;
-
-        if const_fn.hir.args.len() != args.len() {
-            return Err(compile::Error::new(
-                span,
-                ErrorKind::BadArgumentCount {
-                    expected: const_fn.hir.args.len(),
-                    actual: args.len(),
-                },
-            ));
-        }
-
-        let location = const_fn.item_meta.location;
-
-        let mut values = Vec::try_with_capacity(args.len())?;
-
-        for arg in args {
-            let cx = UnitConstContext {
-                context: self.context,
-                unit: &*self.unit,
+        while let Some(item) = work.pop() {
+            let Some(deps) = self.inner.const_deps.get(&item) else {
+                continue;
             };
 
-            values.try_push(arg.to_value_with(&cx).with_span(span)?)?;
+            for &dep in deps {
+                if self.inner.used.try_insert(dep)? {
+                    work.try_push(dep)?;
+                }
+            }
         }
 
-        let value = const_eval::eval(self, location, span, Entry::Call(id), values)?;
-        Ok(crate::from_value(value).with_span(span)?)
+        let mut queued = false;
+
+        for item_meta in take(&mut self.inner.const_items) {
+            if !self.is_used(&item_meta) && !item_meta.visibility.is_public() {
+                self.inner.queue.try_push_back(BuildEntry {
+                    item_meta,
+                    build: Build::Unused,
+                })?;
+                queued = true;
+            }
+        }
+
+        Ok(queued)
     }
 
     /// Remove and queue up unused entries for building.
@@ -1114,14 +1041,31 @@ impl<'a, 'arena> Query<'a, 'arena> {
             // `queue_unused_entries` might end up spinning indefinitely since
             // it will never be exhausted.
             debug_assert!(!self.inner.indexed.contains_key(&item));
-            return Ok(Some(meta.try_clone()?));
-        }
+            let kind = meta.kind.try_clone()?;
+            let meta = meta.try_clone()?;
 
-        // A constant function which is being lowered is not indexed any longer
-        // and has no metadata yet, but everything about it which a caller needs
-        // is already known.
-        if self.inner.const_lowering.contains(&item) {
-            return Ok(Some(self.const_fn_meta(item).with_span(span)?));
+            if let Some(owner) = self.inner.const_building {
+                if matches!(kind, meta::Kind::Const | meta::Kind::ConstFn) {
+                    self.inner
+                        .const_deps
+                        .entry(owner)
+                        .or_try_default()?
+                        .try_push(item)?;
+                }
+            } else if let Used::Used = used {
+                self.inner.used.try_insert(item)?;
+
+                if matches!(kind, meta::Kind::ConstFn) {
+                    if let Some((fn_meta, f)) = self.inner.const_fns.remove(&item) {
+                        self.inner.queue.try_push_back(BuildEntry {
+                            item_meta: fn_meta,
+                            build: Build::Function(f),
+                        })?;
+                    }
+                }
+            }
+
+            return Ok(Some(meta));
         }
 
         self.query_indexed_meta(span, item, used)
@@ -1129,7 +1073,7 @@ impl<'a, 'arena> Query<'a, 'arena> {
 
     /// Only try and query for meta among items which have been indexed.
     #[tracing::instrument(skip_all, fields(item = ?self.pool.item(item)))]
-    fn query_indexed_meta(
+    pub(crate) fn query_indexed_meta(
         &mut self,
         span: &dyn Spanned,
         item: ItemId,
@@ -1806,133 +1750,33 @@ impl<'a, 'arena> Query<'a, 'arena> {
 
                 kind
             }
-            Indexed::ConstExpr(c) => {
-                let (hir, exprs) = {
-                    let mut hir_ctx = crate::hir::Ctxt::with_const(
-                        self.const_arena,
-                        self.borrow(),
-                        item_meta.location.source_id,
-                    )?;
-
-                    let indexing::ConstExpr::Node(node) = c;
-                    let hir = node.parse(|p| crate::hir::lowering2::expr(&mut hir_ctx, p))?;
-
-                    (hir, hir_ctx.take_exprs())
-                };
-
-                let const_value =
-                    self.const_eval_item(item_meta, &hir, Entry::Expr(&exprs, &hir))?;
-
-                let hash = self.pool.item_type_hash(item_meta.item);
-                self.inner.constants.try_insert(hash, const_value)?;
-
-                if used.is_unused() {
-                    self.inner.queue.try_push_back(BuildEntry {
-                        item_meta,
-                        build: Build::Unused,
-                    })?;
-                }
-
-                meta::Kind::Const
+            Indexed::ConstExpr(_) => {
+                return Err(compile::Error::msg(
+                    span,
+                    "unexpected unbuilt constant item",
+                ));
             }
             Indexed::Static(s) => {
-                if let Some(c) = s.init {
-                    let (hir, exprs) = {
-                        let mut hir_ctx = crate::hir::Ctxt::with_const(
-                            self.const_arena,
-                            self.borrow(),
-                            item_meta.location.source_id,
-                        )?;
-
-                        let indexing::ConstExpr::Node(node) = c;
-                        let hir = node.parse(|p| crate::hir::lowering2::expr(&mut hir_ctx, p))?;
-
-                        (hir, hir_ctx.take_exprs())
-                    };
-
-                    let const_value =
-                        self.const_eval_item(item_meta, &hir, Entry::Expr(&exprs, &hir))?;
-
-                    // A static is not a constant, so make sure evaluating its
-                    // initializer doesn't leave it visible to const contexts.
-                    self.consts.remove(item_meta.item);
-
-                    let hash = self.pool.item_type_hash(item_meta.item);
-                    self.inner.static_inits.try_insert(hash, const_value)?;
+                if s.init.is_some() {
+                    return Err(compile::Error::msg(
+                        span,
+                        "unexpected unbuilt static initializer",
+                    ));
                 }
 
                 meta::Kind::Static
             }
-            Indexed::ConstBlock(c) => {
-                let (hir, exprs) = {
-                    let mut hir_ctx = crate::hir::Ctxt::with_const(
-                        self.const_arena,
-                        self.borrow(),
-                        item_meta.location.source_id,
-                    )?;
-
-                    let indexing::ConstBlock::Node(node) = &c;
-                    let hir =
-                        node.parse(|p| crate::hir::lowering2::block(&mut hir_ctx, None, p))?;
-
-                    (hir, hir_ctx.take_exprs())
-                };
-
-                let const_value =
-                    self.const_eval_item(item_meta, &hir, Entry::Block(&exprs, &hir))?;
-
-                let hash = self.pool.item_type_hash(item_meta.item);
-                self.inner.constants.try_insert(hash, const_value)?;
-
-                if used.is_unused() {
-                    self.inner.queue.try_push_back(BuildEntry {
-                        item_meta,
-                        build: Build::Unused,
-                    })?;
-                }
-
-                meta::Kind::Const
+            Indexed::ConstBlock(_) => {
+                return Err(compile::Error::msg(
+                    span,
+                    "unexpected unbuilt constant block",
+                ));
             }
-            Indexed::ConstFn(c) => {
-                // The body may call the function it belongs to, directly or
-                // through another constant function, so the function answers
-                // for itself while its body is lowered.
-                self.inner.const_lowering.try_insert(item_meta.item)?;
-
-                let result = (|| {
-                    let mut hir_cx = crate::hir::Ctxt::with_const(
-                        self.const_arena,
-                        self.borrow(),
-                        item_meta.location.source_id,
-                    )?;
-
-                    let indexing::ConstFn::Node(node) = &c;
-                    let hir =
-                        node.parse(|p| crate::hir::lowering2::item_fn(&mut hir_cx, p, false))?;
-
-                    Ok::<_, compile::Error>((hir, hir_cx.take_exprs()))
-                })();
-
-                self.inner.const_lowering.remove(&item_meta.item);
-                let (hir, exprs) = result?;
-
-                self.inner.const_fns.try_insert(
-                    item_meta.item,
-                    Rc::new(ConstFn {
-                        item_meta,
-                        hir,
-                        exprs,
-                    }),
-                )?;
-
-                if used.is_unused() {
-                    self.inner.queue.try_push_back(BuildEntry {
-                        item_meta,
-                        build: Build::Unused,
-                    })?;
-                }
-
-                meta::Kind::ConstFn
+            Indexed::ConstFn(_) => {
+                return Err(compile::Error::msg(
+                    span,
+                    "unexpected unbuilt constant function",
+                ));
             }
             Indexed::Import(import) => {
                 if !import.wildcard {
@@ -1986,7 +1830,7 @@ impl<'a, 'arena> Query<'a, 'arena> {
     }
 
     /// Remove the indexed entry corresponding to the given item..
-    fn remove_indexed(
+    pub(crate) fn remove_indexed(
         &mut self,
         span: &dyn Spanned,
         item: ItemId,

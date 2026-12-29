@@ -6,13 +6,12 @@ use tracing::instrument_ast;
 use crate::alloc::prelude::*;
 use crate::alloc::{BTreeMap, Box};
 use crate::ast::{self, Spanned};
-use crate::compile::const_eval;
-use crate::compile::{self, Assembly, ErrorKind, ItemId, Location, Options, WithSpan};
+use crate::compile::{self, const_eval, Assembly, ErrorKind, Options, WithSpan};
 use crate::hir;
 use crate::query::Query;
 use crate::runtime::{
-    self, inst, ConstNodeKind, ConstValue, ConstValueBuf, Inline, InstArithmeticOp, InstBitwiseOp,
-    InstOp, InstRange, InstShiftOp, InstTarget, InstValue, Label, LookupRtti, Output, PanicReason,
+    self, inst, ConstNodeKind, ConstValue, Inline, InstArithmeticOp, InstBitwiseOp, InstOp,
+    InstRange, InstShiftOp, InstTarget, InstValue, Label, LookupRtti, Output, PanicReason,
     Protocol, RttiKind, TypeHash,
 };
 use crate::{Hash, ItemBuf, SourceId};
@@ -103,27 +102,6 @@ impl<'hir> Ctxt<'_, 'hir, '_> {
     /// Get the latest relevant warning context.
     pub(crate) fn context(&self) -> Option<&'hir dyn Spanned> {
         self.contexts.last().copied()
-    }
-
-    /// Call a constant function by item, evaluating its arguments as constants
-    /// first, and return the value it produced.
-    pub(crate) fn call_const_fn(
-        &mut self,
-        span: &dyn Spanned,
-        id: ItemId,
-        args: &[hir::ExprId],
-    ) -> compile::Result<ConstValueBuf> {
-        let mut values = Vec::try_with_capacity(args.len())?;
-
-        for &arg in args {
-            let hir = self.exprs.get(arg);
-            let location = Location::new(self.source_id, hir.span());
-            let entry = const_eval::Entry::Expr(self.exprs, hir);
-            let value = const_eval::eval(&mut self.q, location, hir, entry, Vec::new())?;
-            values.try_push(crate::from_value(value).with_span(span)?)?;
-        }
-
-        self.q.const_eval_call(span, id, &values)
     }
 }
 
@@ -966,6 +944,49 @@ fn pat_one<'a, 'hir>(
                 Ok(Some(Pattern::Irrefutable))
             }
         },
+        hir::PatKind::Const(hash) => {
+            let mut linear = cx.scopes.linear(span, 2)?;
+            let mut it = linear.iter_mut();
+
+            let (Some(actual_needs), Some(expected_needs)) = (it.next(), it.next()) else {
+                return Err(compile::Error::msg(
+                    span,
+                    "failed to allocate linear slots for const pattern",
+                ));
+            };
+
+            if pat_load(cx, src, root, span, actual_needs)?.diverging() {
+                linear.free()?;
+                return Ok(None);
+            }
+
+            let out = expected_needs.alloc_output()?;
+            cx.asm.push(
+                inst::Kind::Call {
+                    hash,
+                    addr: inst::Address::ZERO,
+                    args: 0,
+                    out,
+                },
+                span,
+            )?;
+
+            let cond = cx.scopes.alloc(span)?;
+            cx.asm.push(
+                inst::Kind::Call {
+                    hash: const_eval::MATCH_CONST_HASH,
+                    addr: linear.addr(),
+                    args: 2,
+                    out: cond.output(),
+                },
+                span,
+            )?;
+            cx.asm.jump_if_not(cond.addr(), false_label, span)?;
+
+            cond.free()?;
+            linear.free()?;
+            Ok(Some(Pattern::Refutable))
+        }
         hir::PatKind::Lit(e) => {
             let mut load = |cx: &mut Ctxt<'a, 'hir, '_>, needs: &mut dyn Needs<'a, 'hir>| {
                 pat_load(cx, src, root, span, needs)
@@ -2286,19 +2307,6 @@ where
                                 },
                                 cx.exprs.get(e)
                             );
-                        }
-                        // Inside of a constant the call is assembled like any
-                        // other, since the interior unit contains the constant
-                        // function being called. Outside of one it is folded
-                        // into the value it evaluates to.
-                        hir::Call::ConstFn { id, .. } if cx.const_eval => {
-                            let hash = cx.q.const_fn_hash(id).with_span(span)?;
-                            (call_ids(call_hir, None)?, SeqTail::CallMeta { hash, args })
-                        }
-                        hir::Call::ConstFn { id, .. } => {
-                            let value = cx.call_const_fn(span, id, call_hir.args)?;
-                            const_(cx, &value, span, needs)?;
-                            break Asm::new(span, ());
                         }
                     };
 
@@ -5699,6 +5707,26 @@ fn const_item<'a, 'hir>(
     span: &'hir dyn Spanned,
     needs: &mut dyn Needs<'a, 'hir>,
 ) -> compile::Result<Asm<'hir>> {
+    if cx.const_eval {
+        if let Some(const_value) = cx.q.context.get_const_value(hash) {
+            let const_value = const_value.try_to_owned().with_span(span)?;
+            const_(cx, &const_value, span, needs)?;
+        } else {
+            let out = needs.try_alloc_output()?.unwrap_or_else(Output::discard);
+            cx.asm.push(
+                inst::Kind::Call {
+                    hash,
+                    addr: inst::Address::ZERO,
+                    args: 0,
+                    out,
+                },
+                span,
+            )?;
+        }
+
+        return Ok(Asm::new(span, ()));
+    }
+
     let Some(const_value) = cx.q.get_const_value(hash) else {
         return Err(compile::Error::msg(
             span,

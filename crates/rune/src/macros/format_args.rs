@@ -4,15 +4,12 @@ use crate as rune;
 use crate::alloc::prelude::*;
 use crate::alloc::{self, BTreeMap, BTreeSet, Box, HashMap, String, Vec};
 use crate::ast::{self, Span};
-use crate::compile::{self, WithSpan};
+use crate::compile;
 use crate::macros::{quote, MacroContext, Quote, ToTokens, TokenStream};
 use crate::runtime::format;
 
 /// A format specification: A format string followed by arguments to be
 /// formatted in accordance with that string.
-///
-/// This type can only be built inside of a macro context since it performs
-/// constant evaluation.
 ///
 /// Both the format string and the arguments are held as the tokens they were
 /// written as rather than as a syntax tree, so nothing here recurses over what
@@ -84,7 +81,16 @@ impl FormatArgs {
 
     /// Expand the format specification.
     pub fn expand(&self, cx: &mut MacroContext<'_, '_, '_>) -> compile::Result<Quote<'_>> {
-        let format = cx.eval_stream_as(&self.format, "Format specification")?;
+        let lit = cx
+            .parser(&self.format, self.format_span)
+            .parse_all::<ast::LitStr>()
+            .map_err(|_| {
+                compile::Error::msg(
+                    self.format_span,
+                    "format specification must be a string literal",
+                )
+            })?;
+        let format = String::try_from(cx.resolve(lit)?.as_ref())?;
 
         let mut pos = Vec::new();
         let mut named = HashMap::<Box<str>, _>::new();
@@ -106,8 +112,6 @@ impl FormatArgs {
                 }
             }
         }
-
-        let format = format.downcast::<String>().with_span(self.format_span)?;
 
         let mut unused_pos = (0..pos.len()).try_collect::<BTreeSet<_>>()?;
         let mut unused_named = named
@@ -658,8 +662,27 @@ fn expand_format_spec<'a>(
 
             unused_pos.remove(count);
 
-            let value = cx.eval_stream_as(&arg.value, "Precision argument")?;
-            let precision = value.as_usize().with_span(span)?;
+            let lit = cx
+                .parser(&arg.value, arg.span)
+                .parse_all::<ast::LitNumber>()
+                .map_err(|_| {
+                    compile::Error::msg(arg.span, "precision argument must be an integer literal")
+                })?;
+            let number = cx.resolve(lit)?;
+            let precision = match number.value {
+                ast::NumberValue::Integer(n) => usize::try_from(n).map_err(|_| {
+                    compile::Error::msg(
+                        arg.span,
+                        "precision argument must be a non-negative integer",
+                    )
+                })?,
+                ast::NumberValue::Float(_) => {
+                    return Err(compile::Error::msg(
+                        arg.span,
+                        "precision argument must be an integer literal",
+                    ));
+                }
+            };
 
             *count += 1;
             Some(bound_format_argument(span, "precision", precision)?)

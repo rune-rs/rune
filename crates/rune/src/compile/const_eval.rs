@@ -1,352 +1,495 @@
-//! Constant evaluation.
+//! Single-pass constant compilation and evaluation.
 //!
-//! Constants are not interpreted. They are compiled - by the same assembler
-//! which compiles everything else - into an interior [`UnitBuilder`] which is
-//! then lent to a [`Unit`] and executed by a [`Vm`].
+//! After indexing finishes, every `const`, `const {}`, `static` initializer,
+//! and `const fn` is lowered and assembled once into a single immutable
+//! [`Unit`]. Every constant evaluation then runs against that shared
+//! `Arc<Unit>` using ordinary VM instructions and runtime handlers.
 //!
-//! The interior unit is kept for the duration of the compilation. Constant
-//! functions are assembled into it once and called as ordinary functions, so a
-//! constant function which is called in a loop is compiled once rather than
-//! re-interpreted per call, and recursion between constant functions costs
-//! virtual machine call frames rather than compiler stack frames.
-
-use core::mem::take;
-
-use rust_alloc::rc::Rc;
+//! Lazy memoization and cycle detection require no special VM opcodes or state:
+//! - Each script `const` and `const {}` item allocates two internal global
+//!   slots in the const unit: `state_slot` (`0 = uninit`, `1 = evaluating`,
+//!   `2 = done`) and `value_slot` (a frozen [`ConstValueBuf`] wrapper). Its
+//!   body is encoded as an anonymous function reached via `CallOffset`, wrapped
+//!   in a small 0-arg function under the constant's hash so early `return` or
+//!   `ReturnUnit` always freezes and caches the result before returning, and
+//!   every read materializes a fresh [`Value`] to prevent mutable aliasing.
+//! - Internal [`FunctionHandler`]s are registered on a dedicated const-only
+//!   [`RuntimeContext`]: [`CONST_CYCLE_HASH`] (raises
+//!   [`VmErrorKind::ConstCycle`]), [`CONST_FREEZE_HASH`] / [`CONST_THAW_HASH`]
+//!   (freeze and materialize cached constants by value), and
+//!   [`MATCH_CONST_HASH`] (reuses [`ConstValue::validate_pattern`] and
+//!   [`ConstValue::pattern_eq`] for pattern matching inside const code).
+//! - The const [`RuntimeContext`] is constructed only from pure standard
+//!   modules (via [`Context::const_eval`]) plus those internal handlers. It
+//!   never inherits the compilation [`Context`], preventing host functions or
+//!   I/O from running during constant evaluation.
+//! - Both `Arc<Unit>` and `Arc<RuntimeContext>` are immutable (`Send + Sync`);
+//!   mutable evaluation state lives solely in [`Globals`].
 
 use crate::alloc::prelude::*;
 use crate::alloc::{self, Vec};
-use crate::ast::{self, Kind, Span, Spanned};
+use crate::ast::{Span, Spanned};
 use crate::compile::v2;
-use crate::compile::{self, ErrorKind, ItemId, Location, UnitBuilder, WithSpan};
+use crate::compile::{self, meta, Context, ErrorKind, ItemMeta, Location, UnitBuilder, WithSpan};
+use crate::hash_in;
 use crate::hir;
-use crate::indexing::{index2, Indexer, Items, Scopes};
-use crate::macros::{MacroContext, ToTokens, TokenStream};
-use crate::query::Query;
+use crate::indexing::{self, FunctionAst, Indexed};
+use crate::query::{Query, Used};
 use crate::runtime::unit::DefaultStorage;
-use crate::runtime::{budget, RuntimeContext, Value, Vm, VmError, VmErrorKind, VmHaltInfo};
+use crate::runtime::{
+    budget, inst, Address, Call, ConstValueBuf, FunctionHandler, Globals, Inline, InstValue,
+    Memory, Output, Repr, RuntimeContext, Value, Vm, VmError, VmErrorKind, VmHaltInfo,
+};
 use crate::sync::Arc;
-use crate::Hash;
+use crate::{Any, Hash, SourceId};
 
-/// The interior unit constants are compiled into before being evaluated.
-#[derive(Default)]
-pub(crate) struct ConstUnit {
-    /// The unit being built.
-    unit: UnitBuilder,
-    /// Instruction storage associated with `unit`.
-    storage: DefaultStorage,
-    /// Counter used to hand out a distinct hash to every entry point.
-    entry: u64,
-    /// The runtime context to execute against.
-    ///
-    /// Building it copies the whole context, so it is only built if a constant
-    /// is actually evaluated, and then only once.
-    runtime: Option<Arc<RuntimeContext>>,
+const CONST_STATE_UNINIT: i64 = 0;
+const CONST_STATE_EVALUATING: i64 = 1;
+const CONST_STATE_DONE: i64 = 2;
+
+const CONST_CYCLE_HASH: Hash = hash_in!(crate, ::__rune_internal::const_cycle);
+const CONST_FREEZE_HASH: Hash = hash_in!(crate, ::__rune_internal::const_freeze);
+const CONST_THAW_HASH: Hash = hash_in!(crate, ::__rune_internal::const_thaw);
+pub(crate) const MATCH_CONST_HASH: Hash = hash_in!(crate, ::__rune_internal::match_const);
+
+#[derive(Any)]
+#[rune(crate, item = ::__rune_internal)]
+struct FrozenConst {
+    value: ConstValueBuf,
 }
 
-impl ConstUnit {
-    /// Mirror metadata into the interior unit.
-    ///
-    /// Runtime type information and the constants associated with an item are
-    /// registered with a unit as the item is first queried for, so the interior
-    /// unit has to see the same registrations as the unit being compiled or it
-    /// would not be able to construct or match the types a constant mentions.
-    pub(crate) fn insert_meta(
-        &mut self,
-        span: &dyn Spanned,
-        meta: &compile::meta::Meta,
-        pool: &compile::Pool,
-        query: &mut crate::query::QueryInner,
-    ) -> compile::Result<()> {
-        self.unit.insert_meta(span, meta, pool, query, false)
+enum ConstWork {
+    Expr(indexing::ConstExpr),
+    Block(indexing::ConstBlock),
+    StaticInit(indexing::ConstExpr),
+    Fn(indexing::Function),
+}
+
+enum EvalKind {
+    Const {
+        state_slot: usize,
+        value_slot: usize,
+    },
+    Static,
+}
+
+/// Lower, assemble, and evaluate every indexed constant item in one pass.
+pub(crate) fn build(q: &mut Query<'_, '_>) -> alloc::Result<()> {
+    if q.inner.indexed_consts.is_empty() {
+        return Ok(());
     }
 
-    /// Allocate the hash of the next entry point.
-    fn next_entry(&mut self) -> Hash {
-        self.entry += 1;
-        Hash::new(self.entry)
-    }
-}
+    let const_items = core::mem::take(&mut q.inner.indexed_consts);
+    let type_items = core::mem::take(&mut q.inner.indexed_types);
 
-/// What to assemble and call for a single evaluation.
-pub(crate) enum Entry<'hir> {
-    /// Evaluate an expression, which is assembled as the body of an entry
-    /// point taking no arguments.
-    Expr(&'hir hir::Exprs<'hir>, &'hir hir::Expr<'hir>),
-    /// Evaluate a block, which is assembled as the body of an entry point
-    /// taking no arguments.
-    Block(&'hir hir::Exprs<'hir>, &'hir hir::Block<'hir>),
-    /// Call the constant function with the given item, which becomes the entry
-    /// point itself.
-    Call(ItemId),
-}
+    let mut const_unit_builder = UnitBuilder::default();
+    let mut storage = DefaultStorage::default();
 
-/// The body of an entry point.
-enum Body<'hir> {
-    Expr(&'hir hir::Expr<'hir>),
-    Block(&'hir hir::Block<'hir>),
-    Fn(&'hir hir::ItemFn<'hir>),
-}
+    for (location, item) in type_items {
+        match q.query_indexed_meta(&location, item, Used::Unused) {
+            Ok(Some(meta)) => {
+                let location = meta.item_meta.location;
 
-impl<'hir> Body<'hir> {
-    /// The span the body is assembled at, used as the outermost warning
-    /// context.
-    fn span(&self) -> &'hir dyn Spanned {
-        match *self {
-            Body::Expr(hir) => hir,
-            Body::Block(hir) => hir,
-            Body::Fn(hir) => hir,
+                if let Err(error) =
+                    const_unit_builder.insert_meta(&location.span, &meta, q.pool, q.inner, false)
+                {
+                    q.diagnostics.error(location.source_id, error)?;
+                }
+            }
+            // Types already queried during indexing (e.g. types with `impl`
+            // blocks defining constants) are already in `q.inner.meta`.
+            Ok(None) => {
+                if let Some(meta) = q.inner.meta.get(&(item, Hash::EMPTY)).filter(|m| {
+                    matches!(m.kind, meta::Kind::Struct { .. } | meta::Kind::Enum { .. })
+                }) {
+                    let location = meta.item_meta.location;
+
+                    if let Err(error) =
+                        const_unit_builder.insert_meta(&location.span, meta, q.pool, q.inner, false)
+                    {
+                        q.diagnostics.error(location.source_id, error)?;
+                    }
+                }
+            }
+            Err(error) => {
+                q.diagnostics.error(location.source_id, error)?;
+            }
         }
     }
-}
 
-/// Evaluate an expression from within a macro, as `cx.eval(..)` does.
-///
-/// The expression arrives as an [`ast::Expr`], which a macro has parsed out of
-/// its own input, so it has been through neither the grammar nor indexing. It
-/// is emitted back into a token stream and evaluated as one.
-pub(crate) fn eval_ast(
-    cx: &mut MacroContext<'_, '_, '_>,
-    ast: &ast::Expr,
-) -> compile::Result<Value> {
-    let mut stream = TokenStream::new();
-    ast.to_tokens(cx, &mut stream)?;
-    eval_stream(cx, &stream, ast.span(), "Expression")
-}
+    let mut work = Vec::new();
+    let mut eval_entries = Vec::new();
+    let mut const_state_slots = Vec::new();
 
-/// Evaluate an expression from within a macro, as `cx.eval_stream(..)` does.
-///
-/// The expression arrives as the tokens it was written as, which have been
-/// through neither the grammar nor indexing. They are parsed here the same way
-/// [`crate::worker`] parses the output of a macro, so that everything
-/// downstream of it walks a tree over an explicit stack rather than recursing
-/// over a syntax tree.
-///
-/// An expression which turns out not to be constant - it names a local
-/// variable, or calls a function which is not a `const fn` - is reported as
-/// `what` having to be a constant expression, against the whole of it, with
-/// what made it not constant kept as the cause. Without it the error is only
-/// about the part of the expression responsible, as if it had been an ordinary
-/// expression, and nothing says that the macro asked for a constant.
-pub(crate) fn eval_stream(
-    cx: &mut MacroContext<'_, '_, '_>,
-    stream: &TokenStream,
-    span: Span,
-    what: &'static str,
-) -> compile::Result<Value> {
-    let location = cx.item_meta.location;
-
-    let tree = crate::grammar::token_stream(stream)
-        .max_nesting(cx.idx.q.options.max_depth)
-        .root()?;
-
-    let tree = Rc::new(tree);
-
-    // The expression may contain items - a closure, or a block with items in
-    // it - which have to be indexed before they can be lowered.
-    {
-        let items = Items::new(cx.idx.q.pool.item(cx.idx.item.id))?;
-
-        let mut idx = Indexer {
-            q: cx.idx.q.borrow(),
-            source_id: cx.idx.source_id,
-            items,
-            scopes: Scopes::new()?,
-            item: cx.idx.item,
-            nested_item: cx.idx.nested_item,
-            macro_depth: cx.idx.macro_depth,
-            root: cx.idx.root,
-            queue: cx.idx.queue.as_deref_mut(),
-            loaded: cx.idx.loaded.as_deref_mut(),
-            tree: &tree,
+    for (location, item) in const_items {
+        let entry = match q.remove_indexed(&location, item) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => continue,
+            Err(error) => {
+                q.diagnostics.error(location.source_id, error)?;
+                continue;
+            }
         };
 
-        tree.parse_all(|p| index2::any(&mut idx, p))?;
+        let item_meta = entry.item_meta;
+        let hash = q.pool.item_type_hash(item_meta.item);
+        let source = match q.source_meta(&item_meta) {
+            Ok(source) => source,
+            Err(error) => {
+                q.diagnostics
+                    .error(item_meta.location.source_id, compile::Error::from(error))?;
+                continue;
+            }
+        };
+
+        let kind = match entry.indexed {
+            Indexed::ConstExpr(c) => {
+                let state_slot = const_unit_builder.alloc_global(Some(ConstValueBuf::from(
+                    Inline::Signed(CONST_STATE_UNINIT),
+                )))?;
+                let value_slot =
+                    const_unit_builder.alloc_global(Some(ConstValueBuf::from(Inline::Unit)))?;
+
+                q.inner.const_items.try_push(item_meta)?;
+                const_state_slots.try_push(state_slot)?;
+                work.try_push((
+                    item_meta,
+                    ConstWork::Expr(c),
+                    Some((state_slot, value_slot)),
+                ))?;
+                eval_entries.try_push((
+                    item_meta,
+                    EvalKind::Const {
+                        state_slot,
+                        value_slot,
+                    },
+                ))?;
+                meta::Kind::Const
+            }
+            Indexed::ConstBlock(c) => {
+                let state_slot = const_unit_builder.alloc_global(Some(ConstValueBuf::from(
+                    Inline::Signed(CONST_STATE_UNINIT),
+                )))?;
+                let value_slot =
+                    const_unit_builder.alloc_global(Some(ConstValueBuf::from(Inline::Unit)))?;
+
+                q.inner.const_items.try_push(item_meta)?;
+                const_state_slots.try_push(state_slot)?;
+                work.try_push((
+                    item_meta,
+                    ConstWork::Block(c),
+                    Some((state_slot, value_slot)),
+                ))?;
+                eval_entries.try_push((
+                    item_meta,
+                    EvalKind::Const {
+                        state_slot,
+                        value_slot,
+                    },
+                ))?;
+                meta::Kind::Const
+            }
+            Indexed::Static(s) => {
+                let Some(c) = s.init else {
+                    continue;
+                };
+
+                work.try_push((item_meta, ConstWork::StaticInit(c), None))?;
+                eval_entries.try_push((item_meta, EvalKind::Static))?;
+                meta::Kind::Static
+            }
+            Indexed::ConstFn(f) => {
+                let fn_clone = f.try_clone()?;
+                q.inner.const_items.try_push(item_meta)?;
+                q.inner
+                    .const_fns
+                    .try_insert(item_meta.item, (item_meta, f))?;
+                work.try_push((item_meta, ConstWork::Fn(fn_clone), None))?;
+                meta::Kind::ConstFn
+            }
+            _ => continue,
+        };
+
+        let meta = meta::Meta {
+            context: false,
+            hash,
+            item_meta,
+            kind,
+            source: Some(source),
+            parameters: Hash::EMPTY,
+        };
+
+        if let Err(error) = q.insert_meta(meta).with_span(&item_meta.location.span) {
+            q.diagnostics
+                .error(item_meta.location.source_id, compile::Error::from(error))?;
+        }
     }
 
-    let node = {
-        let Some([root]) = tree.nodes() else {
-            return Err(compile::Error::msg(
-                span,
-                "expected single root in evaluated expression",
-            ));
-        };
+    for (item_meta, item_work, slots) in work {
+        let source_id = item_meta.location.source_id;
+        q.inner.const_building = Some(item_meta.item);
+        let result = assemble_item(
+            q,
+            &mut const_unit_builder,
+            &mut storage,
+            item_meta,
+            item_work,
+            slots,
+        );
+        q.inner.const_building = None;
 
-        if !matches!(root.kind(), Kind::Root) {
-            return Err(compile::Error::expected(root, Kind::Root));
+        if let Err(error) = result {
+            q.diagnostics.error(source_id, error)?;
         }
+    }
 
-        let Some([node]) = root.nodes() else {
-            return Err(compile::Error::msg(
-                span,
-                "expected single evaluated expression",
-            ));
-        };
+    if q.diagnostics.has_error() || eval_entries.is_empty() {
+        return Ok(());
+    }
 
-        if !matches!(node.kind(), Kind::Expr) {
-            return Err(compile::Error::expected(node, Kind::Expr));
+    let unit = Arc::try_new(const_unit_builder.into_const_unit(storage))?;
+    let runtime = match runtime_context() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            q.diagnostics.error(SourceId::empty(), error)?;
+            return Ok(());
         }
-
-        node
     };
+    let globals = Globals::new(unit.clone())?;
+    let budget = q.options.const_budget;
 
+    for (item_meta, kind) in eval_entries {
+        let hash = q.pool.item_type_hash(item_meta.item);
+        let span = item_meta.location.span;
+        let source_id = item_meta.location.source_id;
+
+        match kind {
+            EvalKind::Const {
+                state_slot,
+                value_slot,
+            } => {
+                if !is_const_state(&globals, state_slot, CONST_STATE_DONE) {
+                    let mut vm =
+                        Vm::new(runtime.clone(), unit.clone()).with_globals(globals.clone());
+                    if let Err(error) = budget::with(budget, || vm.call(hash, ())).call() {
+                        reset_evaluating_slots(&globals, &const_state_slots);
+                        let err = map_vm_error(q, span, budget, error);
+                        q.diagnostics.error(source_id, err)?;
+                        continue;
+                    }
+                }
+
+                let Some(frozen_value) = globals.get_at(value_slot) else {
+                    q.diagnostics.error(
+                        source_id,
+                        compile::Error::msg(span, "missing cached constant value"),
+                    )?;
+                    continue;
+                };
+
+                let const_value = match frozen_value.borrow_ref::<FrozenConst>() {
+                    Ok(frozen) => frozen.value.try_clone()?,
+                    Err(error) => {
+                        q.diagnostics.error(
+                            source_id,
+                            compile::Error::new(span, ErrorKind::from(VmError::from(error))),
+                        )?;
+                        continue;
+                    }
+                };
+
+                q.inner
+                    .constants
+                    .try_insert(hash, const_value.try_clone()?)?;
+
+                if let Err(error) = q.unit.insert_const(span, hash, const_value) {
+                    q.diagnostics.error(source_id, error)?;
+                }
+            }
+            EvalKind::Static => {
+                let mut vm = Vm::new(runtime.clone(), unit.clone()).with_globals(globals.clone());
+                let value = match budget::with(budget, || vm.call(hash, ())).call() {
+                    Ok(value) => value,
+                    Err(error) => {
+                        reset_evaluating_slots(&globals, &const_state_slots);
+                        let err = map_vm_error(q, span, budget, error);
+                        q.diagnostics.error(source_id, err)?;
+                        continue;
+                    }
+                };
+
+                let const_value = match crate::from_value::<ConstValueBuf>(value).with_span(span) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        q.diagnostics
+                            .error(source_id, compile::Error::from(error))?;
+                        continue;
+                    }
+                };
+
+                q.inner
+                    .static_inits
+                    .try_insert(hash, const_value.try_clone()?)?;
+
+                let item = q.pool.item(item_meta.item);
+                q.unit
+                    .insert_global(hash, item, Some(const_value), q.options.debug_info)?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn build_runtime_context() -> compile::Result<Arc<RuntimeContext>> {
+    let context =
+        Context::const_eval().map_err(|error| compile::Error::msg(Span::empty(), error))?;
+    let mut runtime = context.runtime()?;
+
+    runtime.insert_function(
+        CONST_CYCLE_HASH,
+        FunctionHandler::new(|_, _, _, _| Err(VmError::new(VmErrorKind::ConstCycle)))?,
+    )?;
+    runtime.insert_function(
+        CONST_FREEZE_HASH,
+        FunctionHandler::new(handle_const_freeze)?,
+    )?;
+    runtime.insert_function(CONST_THAW_HASH, FunctionHandler::new(handle_const_thaw)?)?;
+    runtime.insert_function(MATCH_CONST_HASH, FunctionHandler::new(handle_match_const)?)?;
+
+    Ok(Arc::try_new(runtime)?)
+}
+
+#[cfg(feature = "std")]
+fn runtime_context() -> compile::Result<Arc<RuntimeContext>> {
+    static RUNTIME: std::sync::OnceLock<Arc<RuntimeContext>> = std::sync::OnceLock::new();
+
+    if let Some(runtime) = RUNTIME.get() {
+        return Ok(runtime.clone());
+    }
+
+    let runtime = build_runtime_context()?;
+    let _ = RUNTIME.set(runtime.clone());
+    Ok(RUNTIME.get().cloned().unwrap_or(runtime))
+}
+
+#[cfg(not(feature = "std"))]
+fn runtime_context() -> compile::Result<Arc<RuntimeContext>> {
+    build_runtime_context()
+}
+
+fn is_const_state(globals: &Globals, slot: usize, expected: i64) -> bool {
+    matches!(
+        globals.get_at(slot).as_ref().map(Value::as_ref),
+        Some(Repr::Inline(Inline::Signed(state))) if *state == expected
+    )
+}
+
+/// Reset any slots left in the `Evaluating` state after a failed evaluation so
+/// subsequent evaluations can report the real error instead of a false cycle.
+/// Completed (`Done`) entries remain cached.
+fn reset_evaluating_slots(globals: &Globals, const_state_slots: &[usize]) {
+    for &slot in const_state_slots {
+        if is_const_state(globals, slot, CONST_STATE_EVALUATING) {
+            let _ = globals.set_at(slot, Value::from(CONST_STATE_UNINIT));
+        }
+    }
+}
+
+fn assemble_item(
+    q: &mut Query<'_, '_>,
+    unit: &mut UnitBuilder,
+    storage: &mut DefaultStorage,
+    item_meta: ItemMeta,
+    item_work: ConstWork,
+    slots: Option<(usize, usize)>,
+) -> compile::Result<()> {
+    let location = item_meta.location;
+    let hash = q.pool.item_type_hash(item_meta.item);
     let arena = hir::Arena::new();
 
-    let result = 'eval: {
-        let (hir, exprs) = {
-            let mut hir_cx = hir::Ctxt::with_const(&arena, cx.idx.q.borrow(), location.source_id)?;
-
-            let hir = match node.parse(|p| hir::lowering2::expr(&mut hir_cx, p)) {
-                Ok(hir) => hir,
-                Err(error) => break 'eval Err(error),
+    match item_work {
+        ConstWork::Expr(indexing::ConstExpr::Node(node))
+        | ConstWork::StaticInit(indexing::ConstExpr::Node(node)) => {
+            let (hir, exprs) = {
+                let mut hir_cx = hir::Ctxt::with_const(&arena, q.borrow(), location.source_id)?;
+                let hir = node.parse(|p| hir::lowering2::expr(&mut hir_cx, p))?;
+                (hir, hir_cx.take_exprs())
             };
 
-            (hir, hir_cx.take_exprs())
-        };
+            assemble_body(
+                q,
+                unit,
+                storage,
+                location,
+                hash,
+                slots,
+                &hir,
+                &exprs,
+                |cx| {
+                    v2::assemble::const_expr(cx, &hir)?;
+                    Ok(0)
+                },
+            )
+        }
+        ConstWork::Block(indexing::ConstBlock::Node(node)) => {
+            let (hir, exprs) = {
+                let mut hir_cx = hir::Ctxt::with_const(&arena, q.borrow(), location.source_id)?;
+                let hir = node.parse(|p| hir::lowering2::block(&mut hir_cx, None, p))?;
+                (hir, hir_cx.take_exprs())
+            };
 
-        let mut q = cx.idx.q.borrow();
+            assemble_body(
+                q,
+                unit,
+                storage,
+                location,
+                hash,
+                slots,
+                &hir,
+                &exprs,
+                |cx| {
+                    v2::assemble::const_block(cx, &hir)?;
+                    Ok(0)
+                },
+            )
+        }
+        ConstWork::Fn(f) => {
+            let args = q.args;
+            let (hir, exprs) = {
+                let mut hir_cx = hir::Ctxt::with_const(&arena, q.borrow(), location.source_id)?;
+                let hir = match &f.ast {
+                    FunctionAst::Bare(node) => {
+                        node.parse(|p| hir::lowering2::bare(&mut hir_cx, p, args))?
+                    }
+                    FunctionAst::Node(node, _) => node.parse(|p| {
+                        hir::lowering2::item_fn(&mut hir_cx, p, f.impl_item.is_some())
+                    })?,
+                };
+                (hir, hir_cx.take_exprs())
+            };
 
-        eval(
-            &mut q,
-            location,
-            &hir,
-            Entry::Expr(&exprs, &hir),
-            Vec::new(),
-        )
-    };
-
-    // Only what goes wrong once the expression has been parsed can be because
-    // it is not constant.
-    match result {
-        Err(error) if is_not_const(error.kind()) => Err(compile::Error::new(
-            span,
-            ErrorKind::NotConstExpr {
-                what,
-                cause: rust_alloc::boxed::Box::new(error),
-            },
-        )),
-        result => result,
+            assemble_body(q, unit, storage, location, hash, None, &hir, &exprs, |cx| {
+                v2::assemble::fn_from_item_fn(cx, &hir)?;
+                Ok(hir.args.len())
+            })
+        }
     }
 }
 
-/// Test if an error raised while lowering or evaluating an expression is
-/// because the expression is not constant, rather than because evaluating it
-/// failed the way it would have at runtime too, or because the compiler ran out
-/// of something.
-fn is_not_const(kind: &ErrorKind) -> bool {
-    !matches!(
-        kind,
-        ErrorKind::AllocError { .. }
-            | ErrorKind::MaxMacroRecursion { .. }
-            | ErrorKind::MaxDepth { .. }
-            | ErrorKind::MaxNesting { .. }
-            | ErrorKind::MaxItemDepth { .. }
-            | ErrorKind::MaxConstDepth { .. }
-            | ErrorKind::MaxGenericsDepth { .. }
-            | ErrorKind::MaxAstDepth { .. }
-            | ErrorKind::ConstBudgetExceeded { .. }
-            | ErrorKind::ConstCycle
-            | ErrorKind::Vm(..)
-            | ErrorKind::NotConstExpr { .. }
-    )
-}
-
-/// Evaluate a constant, returning the value it produced.
-pub(crate) fn eval<'hir>(
+#[allow(clippy::too_many_arguments)]
+fn assemble_body<'hir>(
     q: &mut Query<'_, '_>,
-    location: Location,
-    span: &dyn Spanned,
-    entry: Entry<'hir>,
-    args: Vec<Value>,
-) -> compile::Result<Value> {
-    // The interior unit is moved out for the duration of the evaluation, so
-    // that the query engine can be reborrowed against it while it is being
-    // assembled into.
-    //
-    // This relies on an evaluation never starting another one. Metadata is
-    // resolved while lowering, not while assembling, so nothing reachable from
-    // here queries for an item - and queries are what evaluate constants.
-    let mut cu = take(&mut q.inner.const_unit);
-    let result = eval_with(q, &mut cu, location, span, entry, args);
-    q.inner.const_unit = cu;
-    result
-}
-
-fn eval_with<'hir>(
-    q: &mut Query<'_, '_>,
-    cu: &mut ConstUnit,
-    location: Location,
-    span: &dyn Spanned,
-    entry: Entry<'hir>,
-    args: Vec<Value>,
-) -> compile::Result<Value> {
-    let hash = match entry {
-        Entry::Call(id) => q.const_fn_hash(id).with_span(span)?,
-        Entry::Expr(exprs, hir) => {
-            let hash = cu.next_entry();
-            assemble(q, cu, location, hash, exprs, Body::Expr(hir))?;
-            hash
-        }
-        Entry::Block(exprs, hir) => {
-            let hash = cu.next_entry();
-            assemble(q, cu, location, hash, exprs, Body::Block(hir))?;
-            hash
-        }
-    };
-
-    // Assembling the entry point discovers the constant functions it calls, and
-    // assembling those discovers the ones they call in turn, so this drains
-    // rather than iterates.
-    while let Some(id) = q.inner.const_pending.pop() {
-        let result = assemble_const_fn(q, cu, span, id);
-
-        if result.is_err() {
-            // The function is not in the unit, so let a later evaluation queue
-            // it again and fail the same way, rather than calling a function
-            // which was never assembled.
-            q.inner.const_queued.remove(&id);
-        }
-
-        result?;
-    }
-
-    run(q, cu, span, hash, args)
-}
-
-/// Assemble a constant function into the interior unit.
-fn assemble_const_fn(
-    q: &mut Query<'_, '_>,
-    cu: &mut ConstUnit,
-    span: &dyn Spanned,
-    id: ItemId,
-) -> compile::Result<()> {
-    let const_fn = q.const_fn_for(id).with_span(span)?;
-    let hash = q.pool.item_type_hash(id);
-
-    assemble(
-        q,
-        cu,
-        const_fn.item_meta.location,
-        hash,
-        &const_fn.exprs,
-        Body::Fn(&const_fn.hir),
-    )
-}
-
-/// Assemble a body into the interior unit under the given hash.
-fn assemble<'hir>(
-    q: &mut Query<'_, '_>,
-    cu: &mut ConstUnit,
+    unit: &mut UnitBuilder,
+    storage: &mut DefaultStorage,
     location: Location,
     hash: Hash,
+    slots: Option<(usize, usize)>,
+    span: &'hir dyn Spanned,
     exprs: &'hir hir::Exprs<'hir>,
-    body: Body<'hir>,
+    f: impl FnOnce(&mut v2::Ctxt<'_, 'hir, '_>) -> compile::Result<usize>,
 ) -> compile::Result<()> {
     let options = q.options;
-    let span = body.span();
-
-    let ConstUnit { unit, storage, .. } = cu;
-
     let mut asm = unit.new_assembly(location);
 
     let (args, size) = {
@@ -367,102 +510,250 @@ fn assemble<'hir>(
             const_eval: true,
         };
 
-        let args = match body {
-            Body::Expr(hir) => {
-                v2::assemble::const_expr(&mut cx, hir)?;
-                0
-            }
-            Body::Block(hir) => {
-                v2::assemble::const_block(&mut cx, hir)?;
-                0
-            }
-            Body::Fn(hir) => {
-                v2::assemble::fn_from_item_fn(&mut cx, hir)?;
-                hir.args.len()
-            }
-        };
-
+        let args = f(&mut cx)?;
         (args, cx.scopes.size())
     };
 
-    unit.new_const_function(location, hash, args, asm, storage, size)
-}
-
-/// Lend the interior unit to a virtual machine and execute the given entry point in it.
-fn run(
-    q: &mut Query<'_, '_>,
-    cu: &mut ConstUnit,
-    span: &dyn Spanned,
-    hash: Hash,
-    args: Vec<Value>,
-) -> compile::Result<Value> {
-    let runtime = match &cu.runtime {
-        Some(runtime) => runtime.clone(),
-        None => {
-            let runtime = Arc::try_new(q.context.runtime().with_span(span)?).with_span(span)?;
-            cu.runtime = Some(runtime.clone());
-            runtime
-        }
-    };
-
-    let storage = take(&mut cu.storage);
-    let mut unit = Arc::try_new(cu.unit.lend(storage)).with_span(span)?;
-
-    let mut vm = Vm::new(runtime, unit.clone());
-    let budget = q.options.const_budget;
-    let result = budget::with(budget, || vm.call(hash, args)).call();
-    drop(vm);
-
-    // The returned value or error can still refer to the unit, in which case
-    // its content has to be copied back.
-    let unit = match Arc::get_mut(&mut unit) {
-        Some(unit) => take(unit),
-        None => (*unit).try_clone().with_span(span)?,
-    };
-
-    cu.storage = cu.unit.restore(unit);
-
-    match result {
-        Ok(value) => Ok(value),
-        // A constant which does not terminate halts the machine rather than
-        // erroring, so it is reported as the budget being spent instead of as
-        // an unexpected halt.
-        Err(error) => match error.into_kind() {
-            VmErrorKind::Halted {
-                halt: VmHaltInfo::Limited,
-            } => Err(compile::Error::new(
-                span,
-                ErrorKind::ConstBudgetExceeded { budget },
-            )),
-            // A function which is not a constant function is not in the
-            // interior unit at all, so all the machine can say is that a hash
-            // is missing. Which function it was is what is actually useful.
-            VmErrorKind::MissingFunction { hash } => {
-                let kind = match q.pool.item_for_hash(hash) {
-                    Some(item) => ErrorKind::NotConstFn {
-                        item: item.try_to_owned().with_span(span)?,
-                    },
-                    None => ErrorKind::from(VmError::new(VmErrorKind::MissingFunction { hash })),
-                };
-
-                Err(compile::Error::new(span, kind))
-            }
-            kind => Err(compile::Error::new(
-                span,
-                ErrorKind::from(VmError::new(kind)),
-            )),
-        },
+    if let Some((state_slot, value_slot)) = slots {
+        let body_offset = unit.add_const_body(location, asm, storage, size)?;
+        let wrapper = build_const_wrapper(unit, location, state_slot, value_slot, body_offset)?;
+        unit.new_const_function(location, hash, 0, wrapper, storage, 2)
+    } else {
+        unit.new_const_function(location, hash, args, asm, storage, size)
     }
 }
 
-impl Query<'_, '_> {
-    /// Get the hash of the constant function with the given item, queueing it
-    /// to be assembled into the interior unit if it has not been already.
-    pub(crate) fn const_fn_hash(&mut self, id: ItemId) -> alloc::Result<Hash> {
-        if self.inner.const_queued.try_insert(id)? {
-            self.inner.const_pending.try_push(id)?;
-        }
+/// Build the 0-arg memoizing wrapper registered under a script constant's hash.
+///
+/// The constant body is invoked via `CallOffset` so early `return` or
+/// `ReturnUnit` inside the body always returns here, caches its result in
+/// `value_slot`, and transitions `state_slot` from `Evaluating` (`1`) to
+/// `Done` (`2`).
+fn build_const_wrapper(
+    unit: &mut UnitBuilder,
+    location: Location,
+    state_slot: usize,
+    value_slot: usize,
+    body_offset: usize,
+) -> compile::Result<compile::Assembly> {
+    let span = &location.span;
+    let mut asm = unit.new_assembly(location);
+    let r0 = Address::new(0);
+    let r1 = Address::new(1);
 
-        Ok(self.pool.item_type_hash(id))
+    let l_eval = asm.new_label("const_eval");
+    let l_cached = asm.new_label("const_cached");
+    let l_thaw = asm.new_label("const_thaw");
+
+    asm.push(
+        inst::Kind::GlobalGet {
+            slot: state_slot,
+            out: r0.output(),
+        },
+        span,
+    )?;
+    asm.push(
+        inst::Kind::EqSigned {
+            addr: r0,
+            value: CONST_STATE_DONE,
+            out: r1.output(),
+        },
+        span,
+    )?;
+    asm.jump_if(r1, &l_cached, span)?;
+
+    asm.push(
+        inst::Kind::EqSigned {
+            addr: r0,
+            value: CONST_STATE_EVALUATING,
+            out: r1.output(),
+        },
+        span,
+    )?;
+    asm.jump_if_not(r1, &l_eval, span)?;
+
+    asm.push(
+        inst::Kind::Call {
+            hash: CONST_CYCLE_HASH,
+            addr: Address::ZERO,
+            args: 0,
+            out: Output::discard(),
+        },
+        span,
+    )?;
+
+    asm.label(&l_eval)?;
+    asm.push(
+        inst::Kind::Store {
+            value: InstValue::Integer(CONST_STATE_EVALUATING),
+            out: r0.output(),
+        },
+        span,
+    )?;
+    asm.push(
+        inst::Kind::GlobalSet {
+            slot: state_slot,
+            value: r0,
+        },
+        span,
+    )?;
+    asm.push(
+        inst::Kind::CallOffset {
+            offset: body_offset,
+            call: Call::Immediate,
+            addr: Address::ZERO,
+            args: 0,
+            out: r0.output(),
+        },
+        span,
+    )?;
+    asm.push(
+        inst::Kind::Call {
+            hash: CONST_FREEZE_HASH,
+            addr: r0,
+            args: 1,
+            out: r0.output(),
+        },
+        span,
+    )?;
+    asm.push(
+        inst::Kind::GlobalSet {
+            slot: value_slot,
+            value: r0,
+        },
+        span,
+    )?;
+    asm.push(
+        inst::Kind::Store {
+            value: InstValue::Integer(CONST_STATE_DONE),
+            out: r1.output(),
+        },
+        span,
+    )?;
+    asm.push(
+        inst::Kind::GlobalSet {
+            slot: state_slot,
+            value: r1,
+        },
+        span,
+    )?;
+    asm.jump(&l_thaw, span)?;
+
+    asm.label(&l_cached)?;
+    asm.push(
+        inst::Kind::GlobalGet {
+            slot: value_slot,
+            out: r0.output(),
+        },
+        span,
+    )?;
+
+    asm.label(&l_thaw)?;
+    asm.push(
+        inst::Kind::Call {
+            hash: CONST_THAW_HASH,
+            addr: r0,
+            args: 1,
+            out: r0.output(),
+        },
+        span,
+    )?;
+    asm.push(inst::Kind::Return { addr: r0 }, span)?;
+
+    Ok(asm)
+}
+
+fn handle_const_freeze(
+    memory: &mut dyn Memory,
+    addr: Address,
+    args: usize,
+    out: Output,
+) -> Result<(), VmError> {
+    let [value] = memory.slice_at(addr, args)? else {
+        return Err(VmError::new(VmErrorKind::BadArgumentCount {
+            actual: args,
+            expected: 1,
+        }));
+    };
+
+    let const_value = ConstValueBuf::from_value_ref(value)?;
+    memory.store(out, Value::new(FrozenConst { value: const_value })?)?;
+    Ok(())
+}
+
+fn handle_const_thaw(
+    memory: &mut dyn Memory,
+    addr: Address,
+    args: usize,
+    out: Output,
+) -> Result<(), VmError> {
+    let [arg] = memory.slice_at(addr, args)? else {
+        return Err(VmError::new(VmErrorKind::BadArgumentCount {
+            actual: args,
+            expected: 1,
+        }));
+    };
+
+    let frozen = arg.borrow_ref::<FrozenConst>()?;
+    let value = frozen.value.to_value_in_env()?;
+    // `out` can alias `addr`, so release the borrow before storing into `out`.
+    drop(frozen);
+    memory.store(out, value)?;
+    Ok(())
+}
+
+fn handle_match_const(
+    memory: &mut dyn Memory,
+    addr: Address,
+    args: usize,
+    out: Output,
+) -> Result<(), VmError> {
+    let [actual, expected] = memory.slice_at(addr, args)? else {
+        return Err(VmError::new(VmErrorKind::BadArgumentCount {
+            actual: args,
+            expected: 2,
+        }));
+    };
+
+    let expected = ConstValueBuf::from_value_ref(expected)?;
+    if !expected.validate_pattern_in_env()? {
+        return Err(VmError::new(VmErrorKind::UnsupportedConstPattern));
+    }
+
+    let matched = match ConstValueBuf::from_value_ref(actual) {
+        Ok(actual) => expected.pattern_eq(&actual),
+        Err(error) => match error.into_vm_error_kind() {
+            VmErrorKind::ConstNotSupported { .. }
+            | VmErrorKind::MaxConstDepth { .. }
+            | VmErrorKind::MaxConstSize { .. } => false,
+            kind => return Err(VmError::new(kind)),
+        },
+    };
+
+    memory.store(out, matched)?;
+    Ok(())
+}
+
+fn map_vm_error(q: &Query<'_, '_>, span: Span, budget: usize, error: VmError) -> compile::Error {
+    match error.into_kind() {
+        VmErrorKind::Halted {
+            halt: VmHaltInfo::Limited,
+        } => compile::Error::new(span, ErrorKind::ConstBudgetExceeded { budget }),
+        VmErrorKind::ConstCycle => compile::Error::new(span, ErrorKind::ConstCycle),
+        VmErrorKind::UnsupportedConstPattern => {
+            compile::Error::msg(span, "Unsupported constant value in pattern")
+        }
+        VmErrorKind::MissingFunction { hash } => {
+            let kind = match q.pool.item_for_hash(hash) {
+                Some(item) => match item.try_to_owned() {
+                    Ok(item) => ErrorKind::NotConstFn { item },
+                    Err(error) => ErrorKind::from(error),
+                },
+                None => ErrorKind::from(VmError::new(VmErrorKind::MissingFunction { hash })),
+            };
+
+            compile::Error::new(span, kind)
+        }
+        kind => compile::Error::new(span, ErrorKind::from(VmError::new(kind))),
     }
 }

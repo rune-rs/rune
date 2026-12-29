@@ -6,7 +6,6 @@ use crate as rune;
 use crate::alloc::prelude::*;
 use crate::alloc::{self, Vec};
 use crate::ast::{self, Span, Spanned};
-use crate::compile::ItemId;
 use crate::parse::NonZeroId;
 use crate::runtime::{format, Type};
 use crate::Hash;
@@ -97,6 +96,8 @@ pub(crate) enum PatKind<'hir> {
     Ignore,
     /// A path pattern.
     Path(&'hir PatPathKind<'hir>),
+    /// A script constant matched lazily during const evaluation.
+    Const(Hash),
     /// A literal pattern. This is represented as an expression.
     Lit(ExprId),
     /// A tuple pattern.
@@ -526,11 +527,6 @@ pub(crate) enum Call {
     },
     /// An expression being called.
     Expr { expr: ExprId },
-    /// A constant function call.
-    ConstFn {
-        /// The identifier of the constant function.
-        id: ItemId,
-    },
 }
 
 /// A function call `<expr>(<args>)`.

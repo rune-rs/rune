@@ -18,5 +18,5 @@ fn const_value() {
     assert_eq!(VALUE2, 7);
     assert_eq!(VALUE3, 25);
     assert_eq!(const { VALUE1 + VALUE2 + VALUE3 }, 34);
-    assert_eq!(format!(const { "{" + "}" }, 10), "10");
+    assert_eq!(format!("{}", const { 10 }), "10");
 }

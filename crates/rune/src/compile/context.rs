@@ -344,48 +344,61 @@ impl Context {
     pub fn with_config(#[allow(unused)] stdio: bool) -> Result<Self, ContextError> {
         let mut this = Self::new();
 
-        // NB: Order is important, since later modules might use types defined
-        // in previous modules.
+        this.install_const_modules()?;
 
-        this.install(crate::modules::iter::module()?)?;
-        this.install(crate::modules::core::module()?)?;
-        this.install(crate::modules::cmp::module()?)?;
-        this.install(crate::modules::any::module()?)?;
-        this.install(crate::modules::clone::module()?)?;
-        this.install(crate::modules::num::module()?)?;
-        this.install(crate::modules::hash::module()?)?;
-
-        this.install(crate::modules::string::module()?)?;
-        this.install(crate::modules::bytes::module()?)?;
-
-        this.install(crate::modules::collections::module()?)?;
-        this.install(crate::modules::collections::hash_map::module()?)?;
-        this.install(crate::modules::collections::hash_set::module()?)?;
-        this.install(crate::modules::collections::vec_deque::module()?)?;
-
-        this.install(crate::modules::char::module()?)?;
-        this.install(crate::modules::f64::module()?)?;
-        this.install(crate::modules::f64::consts::module()?)?;
-        this.install(crate::modules::tuple::module()?)?;
-        this.install(crate::modules::fmt::module()?)?;
         this.install(crate::modules::future::module()?)?;
-        this.install(crate::modules::i64::module()?)?;
-        this.install(crate::modules::u64::module()?)?;
         this.install(crate::modules::io::module(stdio)?)?;
         this.install(crate::modules::macros::module()?)?;
         this.install(crate::modules::macros::builtin::module()?)?;
-        this.install(crate::modules::mem::module()?)?;
-        this.install(crate::modules::object::module()?)?;
-        this.install(crate::modules::ops::module()?)?;
         this.install(crate::modules::ops::generator::module()?)?;
-        this.install(crate::modules::option::module()?)?;
-        this.install(crate::modules::result::module()?)?;
         this.install(crate::modules::stream::module()?)?;
         this.install(crate::modules::test::module()?)?;
-        this.install(crate::modules::vec::module()?)?;
-        this.install(crate::modules::slice::module()?)?;
         this.has_default_modules = true;
         Ok(this)
+    }
+
+    /// Construct a [Context] containing only pure standard modules suitable for
+    /// constant evaluation.
+    pub(crate) fn const_eval() -> Result<Self, ContextError> {
+        let mut this = Self::new();
+        this.install_const_modules()?;
+        Ok(this)
+    }
+
+    fn install_const_modules(&mut self) -> Result<(), ContextError> {
+        // NB: Order is important, since later modules might use types defined
+        // in previous modules.
+        self.install(crate::modules::iter::module()?)?;
+        self.install(crate::modules::core::module()?)?;
+        self.install(crate::modules::cmp::module()?)?;
+        self.install(crate::modules::any::module()?)?;
+        self.install(crate::modules::clone::module()?)?;
+        self.install(crate::modules::num::module()?)?;
+        self.install(crate::modules::hash::module()?)?;
+
+        self.install(crate::modules::string::module()?)?;
+        self.install(crate::modules::bytes::module()?)?;
+
+        self.install(crate::modules::collections::module()?)?;
+        self.install(crate::modules::collections::hash_map::module()?)?;
+        self.install(crate::modules::collections::hash_set::module()?)?;
+        self.install(crate::modules::collections::vec_deque::module()?)?;
+
+        self.install(crate::modules::char::module()?)?;
+        self.install(crate::modules::f64::module()?)?;
+        self.install(crate::modules::f64::consts::module()?)?;
+        self.install(crate::modules::tuple::module()?)?;
+        self.install(crate::modules::fmt::module()?)?;
+        self.install(crate::modules::i64::module()?)?;
+        self.install(crate::modules::u64::module()?)?;
+        self.install(crate::modules::mem::module()?)?;
+        self.install(crate::modules::object::module()?)?;
+        self.install(crate::modules::ops::module()?)?;
+        self.install(crate::modules::option::module()?)?;
+        self.install(crate::modules::result::module()?)?;
+        self.install(crate::modules::vec::module()?)?;
+        self.install(crate::modules::slice::module()?)?;
+        Ok(())
     }
 
     /// Construct a new collection of functions with default packages installed.

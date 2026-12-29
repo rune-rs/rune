@@ -38,9 +38,6 @@ fn test_format() {
     test_case!("Hello, {name}", name = "John Doe");
     test_case!("Hello, {1} {0}", "John", "Doe");
     test_case!("Hello, {} {0} {}", "John", "Doe");
-
-    let out: String = rune!(format!("Hello, {}" + " {0} {}", "John", "Doe"));
-    assert_eq!(format!("Hello, {} {0} {}", "John", "Doe"), out);
 }
 
 #[test]

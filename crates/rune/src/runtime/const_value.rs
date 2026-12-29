@@ -433,6 +433,136 @@ fn from_value_ref_at(
 }
 
 impl ConstValue {
+    /// Materialize this constant against the active VM environment.
+    pub(crate) fn to_value_in_env(&self) -> Result<Value, super::VmError> {
+        super::env::shared(|context, unit, _, _| {
+            let cx = UnitConstContext {
+                context: &**context,
+                unit: &**unit,
+            };
+            Ok(self.to_value_with(&cx)?)
+        })
+    }
+
+    /// Validate this constant as a pattern against the active VM environment.
+    pub(crate) fn validate_pattern_in_env(&self) -> Result<bool, super::VmError> {
+        super::env::shared(|_, unit, _, _| Ok(self.validate_pattern(&**unit)))
+    }
+
+    /// Returns `true` if every node in this constant can appear in a pattern.
+    pub(crate) fn validate_pattern<U>(&self, rtti: &U) -> bool
+    where
+        U: ?Sized + LookupRtti,
+    {
+        for node in self.as_nodes() {
+            match &node.kind {
+                ConstNodeKind::Inline(
+                    Inline::Unit
+                    | Inline::Bool(_)
+                    | Inline::Char(_)
+                    | Inline::Unsigned(_)
+                    | Inline::Signed(_),
+                )
+                | ConstNodeKind::String(_)
+                | ConstNodeKind::Bytes(_)
+                | ConstNodeKind::Object { .. } => {}
+                ConstNodeKind::Instance {
+                    hash,
+                    variant_hash,
+                    fields,
+                } => {
+                    let key = if *variant_hash == Hash::EMPTY {
+                        *hash
+                    } else {
+                        *variant_hash
+                    };
+
+                    if let Some(info) = rtti
+                        .lookup_rtti(&key)
+                        .filter(|r| r.is(*hash, *variant_hash))
+                    {
+                        if matches!(info.kind, RttiKind::Struct)
+                            && info.fields.len() != *fields as usize
+                        {
+                            return false;
+                        }
+                    } else if *variant_hash != Hash::EMPTY {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+
+        true
+    }
+
+    /// Structural equality for pattern matching. Caller must validate `self`
+    /// with [`ConstValue::validate_pattern`] first.
+    pub(crate) fn pattern_eq(&self, actual: &ConstValue) -> bool {
+        let exp_nodes = self.as_nodes();
+        let act_nodes = actual.as_nodes();
+
+        if exp_nodes.len() != act_nodes.len() {
+            return false;
+        }
+
+        exp_nodes
+            .iter()
+            .zip(act_nodes.iter())
+            .all(|(exp, act)| match (&exp.kind, &act.kind) {
+                (ConstNodeKind::Inline(Inline::Unit), ConstNodeKind::Inline(Inline::Unit)) => true,
+                (
+                    ConstNodeKind::Inline(Inline::Unit),
+                    ConstNodeKind::Instance {
+                        hash,
+                        variant_hash: Hash::EMPTY,
+                        fields: 0,
+                    },
+                )
+                | (
+                    ConstNodeKind::Instance {
+                        hash,
+                        variant_hash: Hash::EMPTY,
+                        fields: 0,
+                    },
+                    ConstNodeKind::Inline(Inline::Unit),
+                ) => *hash == OwnedTuple::HASH,
+                (
+                    ConstNodeKind::Inline(Inline::Bool(a)),
+                    ConstNodeKind::Inline(Inline::Bool(b)),
+                ) => a == b,
+                (
+                    ConstNodeKind::Inline(Inline::Char(a)),
+                    ConstNodeKind::Inline(Inline::Char(b)),
+                ) => a == b,
+                (
+                    ConstNodeKind::Inline(Inline::Signed(a)),
+                    ConstNodeKind::Inline(Inline::Signed(b)),
+                ) => a == b,
+                (
+                    ConstNodeKind::Inline(Inline::Unsigned(a)),
+                    ConstNodeKind::Inline(Inline::Unsigned(b)),
+                ) => a == b,
+                (ConstNodeKind::String(a), ConstNodeKind::String(b)) => a == b,
+                (ConstNodeKind::Bytes(a), ConstNodeKind::Bytes(b)) => a == b,
+                (ConstNodeKind::Object { keys: a }, ConstNodeKind::Object { keys: b }) => a == b,
+                (
+                    ConstNodeKind::Instance {
+                        hash: h1,
+                        variant_hash: v1,
+                        fields: f1,
+                    },
+                    ConstNodeKind::Instance {
+                        hash: h2,
+                        variant_hash: v2,
+                        fields: f2,
+                    },
+                ) => h1 == h2 && v1 == v2 && f1 == f2,
+                _ => false,
+            })
+    }
+
     /// Try to coerce the current value as the specified integer `T`.
     ///
     /// # Examples

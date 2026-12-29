@@ -55,7 +55,7 @@ pub(crate) enum Indexed {
     /// A constant block.
     ConstBlock(ConstBlock),
     /// A constant function.
-    ConstFn(ConstFn),
+    ConstFn(Function),
     /// An import.
     Import(Import),
     /// An indexed module.
@@ -130,11 +130,5 @@ pub(crate) struct StaticItem {
 #[derive(Debug, TryClone)]
 pub(crate) enum ConstBlock {
     /// A node block.
-    Node(NodeAt),
-}
-
-#[derive(Debug, TryClone)]
-pub(crate) enum ConstFn {
-    /// The node of a constant function.
     Node(NodeAt),
 }

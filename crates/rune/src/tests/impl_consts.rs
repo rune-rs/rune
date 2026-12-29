@@ -127,9 +127,7 @@ fn an_impl_constant_declared_in_two_impl_blocks_is_an_error() {
 fn an_impl_constant_cycle_is_an_error() {
     assert_errors! {
         "struct Foo; impl Foo { const A = Self::B; const B = Self::A; } 0",
-        _, ErrorKind::MissingItem { item } => {
-            assert!(matches!(item.to_string().as_str(), "Foo::A" | "Foo::B"), "{item}");
-        }
+        _, ErrorKind::ConstCycle => {}
     };
 }
 

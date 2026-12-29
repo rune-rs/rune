@@ -500,8 +500,7 @@ impl<'a, 'arena> Worker<'a, 'arena> {
             ));
         }
 
-        let item_meta = self
-            .q
+        self.q
             .item_for("macro call", this.item.id)
             .with_span(&this.node)?;
 
@@ -575,7 +574,6 @@ impl<'a, 'arena> Worker<'a, 'arena> {
             let mut macro_context = MacroContext {
                 macro_span: this.node.span(),
                 input_span: stream.span(),
-                item_meta,
                 idx: &mut idx,
             };
 
@@ -621,8 +619,7 @@ impl<'a, 'arena> Worker<'a, 'arena> {
             ));
         }
 
-        let item_meta = self
-            .q
+        self.q
             .item_for("attribute macro", this.item.id)
             .with_span(&this.node)?;
 
@@ -736,7 +733,6 @@ impl<'a, 'arena> Worker<'a, 'arena> {
             let mut macro_context = MacroContext {
                 macro_span,
                 input_span,
-                item_meta,
                 idx: &mut idx,
             };
 
