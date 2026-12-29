@@ -204,8 +204,20 @@ impl UnitBuilder {
         Ok(())
     }
 
-    /// Omits debug info because the caller already holds the evaluation span.
-    pub(crate) fn into_const_unit<S>(self, storage: S) -> Unit<S> {
+    /// Build the unit assembled for constant evaluation, keeping debug
+    /// information only when `debug_info` is enabled.
+    pub(crate) fn into_const_unit<S>(mut self, storage: S, debug_info: bool) -> Unit<S> {
+        let debug = if debug_info {
+            if let Some(debug) = &mut self.debug {
+                debug.functions_rev = self.functions_rev;
+                debug.hash_to_ident = self.hash_to_ident;
+                debug.declared = self.declared;
+            }
+            self.debug
+        } else {
+            None
+        };
+
         Unit::new(
             storage,
             self.functions,
@@ -214,7 +226,7 @@ impl UnitBuilder {
             self.static_object_keys,
             self.drop_sets,
             self.rtti,
-            None,
+            debug,
             self.constants,
             self.globals,
             self.globals_rev,
@@ -900,9 +912,19 @@ impl UnitBuilder {
         assembly: Assembly,
         unit_storage: &mut dyn UnitEncoder,
         size: usize,
+        debug: Option<(Hash, DebugSignature)>,
     ) -> compile::Result<usize> {
         let offset = unit_storage.offset();
-        self.add_assembly(location, assembly, unit_storage, size, false)?;
+        let debug_info = if let Some((body_hash, signature)) = debug {
+            self.debug_mut()?
+                .functions
+                .try_insert(body_hash, signature)?;
+            self.functions_rev.try_insert(offset, body_hash)?;
+            true
+        } else {
+            false
+        };
+        self.add_assembly(location, assembly, unit_storage, size, debug_info)?;
         Ok(offset)
     }
 
@@ -916,6 +938,7 @@ impl UnitBuilder {
         assembly: Assembly,
         unit_storage: &mut dyn UnitEncoder,
         size: usize,
+        debug: Option<DebugSignature>,
     ) -> compile::Result<()> {
         let offset = unit_storage.offset();
 
@@ -938,7 +961,15 @@ impl UnitBuilder {
             ));
         }
 
-        self.add_assembly(location, assembly, unit_storage, size, false)?;
+        let debug_info = if let Some(signature) = debug {
+            self.debug_mut()?.functions.try_insert(hash, signature)?;
+            self.functions_rev.try_insert(offset, hash)?;
+            true
+        } else {
+            false
+        };
+
+        self.add_assembly(location, assembly, unit_storage, size, debug_info)?;
         Ok(())
     }
 
