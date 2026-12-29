@@ -21,8 +21,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::alloc::prelude::*;
 use crate::alloc::{self, Box, Vec};
-use crate::compile::Options;
-use crate::runtime::{AnyTypeInfo, Bytes, Inline, Object, OwnedTuple, TypeInfo, Value};
+use crate::runtime::{
+    AnyTypeInfo, Bytes, ConstLimits, Inline, Object, OwnedTuple, TypeInfo, Value,
+};
 use crate::{self as rune};
 use crate::{Hash, TypeHash};
 
@@ -135,11 +136,9 @@ impl ConstNodeKind {
 #[derive(Debug)]
 pub(crate) enum ConstNodesError {
     /// The array is empty, and every constant has at least a root.
-    #[cfg(any(feature = "serde", feature = "musli02"))]
     Empty,
     /// A node claims more subtrees follow it than the array has left, or the
     /// array has nodes left over once the root's subtree ends.
-    #[cfg(any(feature = "serde", feature = "musli02"))]
     Malformed,
     /// The array nests deeper than a constant is allowed to.
     TooDeep { max: usize },
@@ -159,9 +158,7 @@ impl From<alloc::Error> for ConstNodesError {
 impl fmt::Display for ConstNodesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            #[cfg(any(feature = "serde", feature = "musli02"))]
             ConstNodesError::Empty => write!(f, "Constant value is empty"),
-            #[cfg(any(feature = "serde", feature = "musli02"))]
             ConstNodesError::Malformed => {
                 write!(f, "Constant value is not a tree")
             }
@@ -189,65 +186,61 @@ impl core::error::Error for ConstNodesError {}
 /// is what says the array is a tree: running out of them means a node claimed
 /// children it does not have, and having any left at the end means the array
 /// holds more than the root's subtree.
-#[cfg(any(feature = "serde", feature = "musli02"))]
-fn measure(kinds: &[ConstNodeKind]) -> Result<Vec<(u32, u32)>, ConstNodesError> {
+fn measure(
+    kinds: &[ConstNodeKind],
+    limits: &ConstLimits,
+) -> Result<Vec<(u32, u32)>, ConstNodesError> {
     let len = kinds.len();
 
     if len == 0 {
         return Err(ConstNodesError::Empty);
     }
 
-    if len > Options::DEFAULT.max_const_size {
+    if len > limits.max_nodes {
         return Err(ConstNodesError::TooLarge {
-            max: Options::DEFAULT.max_const_size,
+            max: limits.max_nodes,
         });
     }
 
-    let mut sizes = Vec::new();
-    let mut heights = Vec::new();
-    sizes.try_resize(len, 0u32)?;
-    heights.try_resize(len, 0u32)?;
+    let mut out = Vec::try_with_capacity(len)?;
+    out.try_resize(len, (0u32, 0u32))?;
 
     // The subtrees which are complete but whose parent has not been reached
     // yet, most recent first - so popping hands them back in the order they
     // appear in the array.
-    let mut pending = Vec::new();
+    let mut pending = Vec::<(u32, u32)>::try_with_capacity(len)?;
 
-    for index in (0..len).rev() {
+    for (index, kind) in kinds.iter().enumerate().rev() {
         let mut size = 1u32;
         let mut height = 1u32;
 
-        for _ in 0..kinds[index].children() {
-            let child: usize = pending.pop().ok_or(ConstNodesError::Malformed)?;
+        for _ in 0..kind.children() {
+            let (child_size, child_height) = pending.pop().ok_or(ConstNodesError::Malformed)?;
 
             size = size
-                .checked_add(sizes[child])
+                .checked_add(child_size)
                 .ok_or(ConstNodesError::Malformed)?;
 
-            height = height.max(heights[child].saturating_add(1));
+            let next_height = child_height
+                .checked_add(1)
+                .ok_or(ConstNodesError::Malformed)?;
+            height = height.max(next_height);
         }
 
-        sizes[index] = size;
-        heights[index] = height;
-        pending.try_push(index)?;
+        if height as usize > limits.max_depth {
+            return Err(ConstNodesError::TooDeep {
+                max: limits.max_depth,
+            });
+        }
+
+        *out.get_mut(index).ok_or(ConstNodesError::Malformed)? = (size, height);
+        pending.try_push((size, height))?;
     }
 
     // Everything below the root has been taken by something, and the root is
     // what is left.
     if pending.len() != 1 {
         return Err(ConstNodesError::Malformed);
-    }
-
-    if heights[0] as usize > Options::DEFAULT.max_const_depth {
-        return Err(ConstNodesError::TooDeep {
-            max: Options::DEFAULT.max_const_depth,
-        });
-    }
-
-    let mut out = Vec::try_with_capacity(len)?;
-
-    for index in 0..len {
-        out.try_push((sizes[index], heights[index]))?;
     }
 
     Ok(out)
@@ -534,9 +527,11 @@ impl ConstValueBuf {
     ///
     /// This is what reading a constant back from somewhere else goes through,
     /// so it is where an array which is not a constant is turned away.
-    #[cfg(any(feature = "serde", feature = "musli02"))]
-    pub(crate) fn from_kinds(kinds: Vec<ConstNodeKind>) -> Result<Self, ConstNodesError> {
-        let sizes = measure(&kinds)?;
+    pub(crate) fn from_kinds(
+        kinds: Vec<ConstNodeKind>,
+        limits: &ConstLimits,
+    ) -> Result<Self, ConstNodesError> {
+        let sizes = measure(&kinds, limits)?;
 
         let mut nodes = Vec::try_with_capacity(kinds.len())?;
 
@@ -549,7 +544,6 @@ impl ConstValueBuf {
 
     /// The kinds this constant is made of, which is what is written down when
     /// one is handed to somebody else.
-    #[cfg(any(feature = "serde", feature = "musli02"))]
     #[inline]
     pub(crate) fn kinds(&self) -> impl ExactSizeIterator<Item = &ConstNodeKind> + '_ {
         self.nodes.as_slice().iter().map(|node| &node.kind)
@@ -622,7 +616,7 @@ impl<'de> Deserialize<'de> for ConstValueBuf {
         use serde::de::Error;
 
         let kinds = Vec::<ConstNodeKind>::deserialize(deserializer)?;
-        ConstValueBuf::from_kinds(kinds).map_err(D::Error::custom)
+        ConstValueBuf::from_kinds(kinds, &ConstLimits::DEFAULT).map_err(D::Error::custom)
     }
 }
 
@@ -674,7 +668,7 @@ where
 
         let cx = decoder.cx();
         let kinds = decoder.decode::<Vec<ConstNodeKind>>()?;
-        ConstValueBuf::from_kinds(kinds).map_err(|error| cx.custom(error))
+        ConstValueBuf::from_kinds(kinds, &ConstLimits::DEFAULT).map_err(|error| cx.custom(error))
     }
 }
 
@@ -803,8 +797,8 @@ impl ConstBuilder {
     /// Take what has been built, checking that it is within the default limits.
     pub(crate) fn build(self) -> Result<ConstValueBuf, ConstNodesError> {
         self.build_with(
-            Options::DEFAULT.max_const_depth,
-            Options::DEFAULT.max_const_size,
+            ConstLimits::DEFAULT.max_depth,
+            ConstLimits::DEFAULT.max_nodes,
         )
     }
 

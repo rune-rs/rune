@@ -11,8 +11,7 @@ use core::cmp::Ordering;
 
 use crate::alloc;
 use crate::alloc::prelude::*;
-use crate::compile::Options;
-use crate::runtime;
+use crate::runtime::{self, ConstLimits};
 use crate::{declare_dyn_trait, hash_in, Hash, TypeHash};
 
 use crate::sync::Arc;
@@ -249,13 +248,13 @@ impl ConstValueBuf {
     /// default limits.
     ///
     /// The walk runs over an explicit heap stack, bounded by
-    /// `Options::DEFAULT.max_const_depth` and `Options::DEFAULT.max_const_size`,
-    /// so nesting depth never consumes native stack frames.
+    /// [`ConstLimits::DEFAULT`], so nesting depth never consumes native stack
+    /// frames.
     pub(crate) fn from_value_ref(value: &Value) -> Result<ConstValueBuf, RuntimeError> {
         Self::from_value_ref_with(
             value,
-            Options::DEFAULT.max_const_depth,
-            Options::DEFAULT.max_const_size,
+            ConstLimits::DEFAULT.max_depth,
+            ConstLimits::DEFAULT.max_nodes,
         )
     }
 
