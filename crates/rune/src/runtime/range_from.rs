@@ -4,11 +4,12 @@ use core::ops;
 
 use crate as rune;
 use crate::alloc::clone::TryClone;
+use crate::compile::Named;
 use crate::Any;
 
 use super::{
-    EnvProtocolCaller, FromValue, Inline, ProtocolCaller, Repr, RuntimeError, ToValue, Value,
-    VmError, VmErrorKind,
+    EnvProtocolCaller, FromValue, Inline, MaybeTypeOf, ProtocolCaller, Repr, RuntimeError, ToValue,
+    TypeOf, Value, VmError, VmErrorKind,
 };
 
 /// Type for a from range expression `start..`.
@@ -72,7 +73,8 @@ impl RangeFrom {
     ///
     /// # Panics
     ///
-    /// This panics if the range is not a well-defined range.
+    /// This panics if the range is not a well-defined range. The iterator panics
+    /// if it is stepped past the largest value of the type.
     ///
     /// # Examples
     ///
@@ -87,12 +89,25 @@ impl RangeFrom {
     /// let range = 1.0..;
     /// range.iter()
     /// ```
+    ///
+    /// Cannot step past the largest value:
+    ///
+    /// ```rune,should_panic
+    /// let range = i64::MAX..;
+    /// range.iter().nth(1)
+    /// ```
     #[rune::function(keep)]
     pub fn iter(&self) -> Result<Value, VmError> {
         let value = match self.start.as_ref() {
-            Repr::Inline(Inline::Unsigned(start)) => crate::to_value(RangeFromIter::new(*start..))?,
-            Repr::Inline(Inline::Signed(start)) => crate::to_value(RangeFromIter::new(*start..))?,
-            Repr::Inline(Inline::Char(start)) => crate::to_value(RangeFromIter::new(*start..))?,
+            Repr::Inline(Inline::Unsigned(start)) => {
+                crate::to_value(RangeFromIter::new(*start..=u64::MAX))?
+            }
+            Repr::Inline(Inline::Signed(start)) => {
+                crate::to_value(RangeFromIter::new(*start..=i64::MAX))?
+            }
+            Repr::Inline(Inline::Char(start)) => {
+                crate::to_value(RangeFromIter::new(*start..=char::MAX))?
+            }
             start => {
                 return Err(VmError::new(VmErrorKind::UnsupportedIterRangeFrom {
                     start: start.type_info(),
@@ -300,10 +315,40 @@ where
     }
 }
 
-range_iter!(RangeFrom, #[doc = " An iterator over a `start..` range."] RangeFromIter<T>, {
+/// An iterator over a `start..` range.
+#[derive(Any)]
+#[rune(item = ::std::ops)]
+pub(crate) struct RangeFromIter<T>
+where
+    T: 'static + TryClone + Named + FromValue + ToValue + MaybeTypeOf + TypeOf,
+{
+    /// Ends at the largest value of `T`, since stepping `ops::RangeFrom` past it
+    /// panics or wraps around.
+    iter: ops::RangeInclusive<T>,
+}
+
+impl<T> RangeFromIter<T>
+where
+    T: 'static + TryClone + Named + FromValue + ToValue + MaybeTypeOf + TypeOf,
+    ops::RangeInclusive<T>: Iterator<Item = T>,
+{
+    #[inline]
+    pub(crate) fn new(iter: ops::RangeInclusive<T>) -> Self {
+        Self { iter }
+    }
+
+    #[rune::function(instance, keep, protocol = NEXT)]
+    #[inline]
+    pub(crate) fn next(&mut self) -> Result<Option<T>, VmError> {
+        match self.iter.next() {
+            Some(value) => Ok(Some(value)),
+            None => Err(VmError::new(VmErrorKind::Overflow)),
+        }
+    }
+
     #[rune::function(instance, keep, protocol = SIZE_HINT)]
     #[inline]
     pub(crate) fn size_hint(&self) -> (u64, Option<u64>) {
         (u64::MAX, None)
     }
-});
+}

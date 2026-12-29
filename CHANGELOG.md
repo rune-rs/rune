@@ -411,6 +411,9 @@ host which has some should pass it to `Vm::with_seed`.
 - `char::to_digit` with a radix of 0 or 1, and `f64::clamp` with a `min` larger
   than `max` or a limit which is NaN, are errors in the script. They used to
   panic the host.
+- Stepping a `start..` range past the largest value of its type is an overflow
+  error in the script. It used to panic the host for `char`, and to start over
+  from the smallest value for `i64` and `u64` in a release build.
 
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be
