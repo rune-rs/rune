@@ -1141,37 +1141,57 @@ impl Kind {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(transparent))]
 #[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02, transparent))]
 pub struct Output {
-    offset: usize,
+    offset: u32,
 }
 
 impl Output {
     /// Construct a keep output kind.
     #[inline]
     pub(crate) fn keep(offset: usize) -> Self {
-        assert_ne!(offset, usize::MAX, "Address is invalid");
-        Self { offset }
+        Self::try_keep(offset).unwrap_or_else(Self::discard)
+    }
+
+    /// Try to construct a keep output kind, returning `None` if `offset` does
+    /// not fit in a valid register index.
+    #[inline]
+    pub(crate) fn try_keep(offset: usize) -> Option<Self> {
+        let offset = u32::try_from(offset).ok()?;
+
+        if offset == u32::MAX {
+            None
+        } else {
+            Some(Self { offset })
+        }
     }
 
     /// Construct a discard output kind.
     #[inline]
-    pub(crate) fn discard() -> Self {
-        Self { offset: usize::MAX }
+    pub(crate) const fn discard() -> Self {
+        Self { offset: u32::MAX }
+    }
+
+    /// Get the compact `u32` representation of the output.
+    #[inline]
+    pub(crate) const fn as_u32(self) -> u32 {
+        self.offset
     }
 
     /// Check if the output is a keep.
     #[inline(always)]
     pub(crate) fn as_addr(&self) -> Option<Address> {
-        if self.offset == usize::MAX {
+        if self.offset == u32::MAX {
             None
         } else {
-            Some(Address::new(self.offset))
+            Some(Address {
+                offset: self.offset,
+            })
         }
     }
 }
 
 impl fmt::Display for Output {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.offset == usize::MAX {
+        if self.offset == u32::MAX {
             write!(f, "discard")
         } else {
             write!(f, "keep({})", self.offset)
@@ -1193,7 +1213,7 @@ impl fmt::Debug for Output {
 #[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02, transparent))]
 #[try_clone(copy)]
 pub struct Address {
-    offset: usize,
+    offset: u32,
 }
 
 impl Address {
@@ -1201,31 +1221,51 @@ impl Address {
     pub const ZERO: Address = Address { offset: 0 };
 
     /// An invalid address.
-    pub const INVALID: Address = Address { offset: usize::MAX };
+    pub const INVALID: Address = Address { offset: u32::MAX };
 
     /// Construct a new address.
     #[inline]
     pub(crate) const fn new(offset: usize) -> Self {
+        if offset >= u32::MAX as usize {
+            Self::INVALID
+        } else {
+            Self {
+                offset: offset as u32,
+            }
+        }
+    }
+
+    /// Construct an address from its compact `u32` representation.
+    #[inline]
+    pub(crate) const fn from_u32(offset: u32) -> Self {
         Self { offset }
+    }
+
+    /// Get the compact `u32` offset of the address.
+    #[inline]
+    pub(crate) const fn as_u32(self) -> u32 {
+        self.offset
     }
 
     /// Get the offset of the address.
     #[inline]
     pub(crate) fn offset(self) -> usize {
-        self.offset
+        self.offset as usize
     }
 
     /// Get the address as an output.
     #[inline]
     pub(crate) fn output(self) -> Output {
-        Output::keep(self.offset)
+        Output {
+            offset: self.offset,
+        }
     }
 }
 
 impl fmt::Display for Address {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.offset == usize::MAX {
+        if self.offset == u32::MAX {
             write!(f, "invalid")
         } else {
             self.offset.fmt(f)
@@ -1695,4 +1735,228 @@ where
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&self.0, f)
     }
+}
+
+/// Typed body decoded directly from the bytecode stream after its [`OpCode`].
+pub(crate) trait InstBody: Sized {
+    /// The opcode byte corresponding to this body type.
+    #[allow(dead_code)]
+    const OP_CODE: OpCode;
+
+    /// Decode this instruction's operand body from `reader`.
+    fn decode_body<'a, R>(
+        reader: &mut R,
+    ) -> Result<Self, crate::runtime::unit::codec::UnitFormatError>
+    where
+        R: crate::runtime::unit::codec::ReadBytes<'a>;
+
+    /// Convert this typed body into the type-erased instruction [`Kind`].
+    fn into_kind(self) -> Kind;
+}
+
+macro_rules! define_instructions {
+    (
+        $(
+            $tag:literal => $name:ident {
+                $( $field:ident : $ty:ty ),* $(,)?
+            }
+        ),* $(,)?
+    ) => {
+        /// One-byte opcode identifying an instruction in the bytecode stream.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[repr(u8)]
+        pub(crate) enum OpCode {
+            $(
+                $name = $tag,
+            )*
+        }
+
+        impl OpCode {
+            #[inline(always)]
+            pub(crate) const fn from_u8(byte: u8) -> Option<Self> {
+                match byte {
+                    $(
+                        $tag => Some(Self::$name),
+                    )*
+                    _ => None,
+                }
+            }
+
+            #[inline(always)]
+            pub(crate) const fn as_u8(self) -> u8 {
+                self as u8
+            }
+        }
+
+        /// Typed instruction body structs decoded directly by the virtual machine.
+        pub(crate) mod body {
+            #[allow(unused_imports)]
+            use super::*;
+
+            $(
+                #[derive(Debug, Clone, Copy)]
+                pub(crate) struct $name {
+                    $( pub(crate) $field: $ty, )*
+                }
+
+                impl super::InstBody for $name {
+                    const OP_CODE: super::OpCode = super::OpCode::$name;
+
+                    #[inline(always)]
+                    fn decode_body<'a, R>(
+                        #[allow(unused_variables)]
+                        reader: &mut R,
+                    ) -> Result<Self, crate::runtime::unit::codec::UnitFormatError>
+                    where
+                        R: crate::runtime::unit::codec::ReadBytes<'a>,
+                    {
+                        Ok(Self {
+                            $(
+                                $field: <$ty as crate::runtime::unit::codec::FixedDecode>::decode_fixed(reader)?,
+                            )*
+                        })
+                    }
+
+                    #[inline(always)]
+                    fn into_kind(self) -> super::Kind {
+                        let Self { $( $field, )* } = self;
+                        super::Kind::$name { $( $field, )* }
+                    }
+                }
+            )*
+        }
+
+        impl Inst {
+            /// Return the encoded byte length of this instruction, including its
+            /// one-byte opcode.
+            pub(crate) fn encoded_len(&self) -> usize {
+                use crate::runtime::unit::codec::FixedEncode;
+
+                match self.kind {
+                    $(
+                        Kind::$name { $( $field, )* } => {
+                            #[allow(unused_mut)]
+                            let mut len = 1usize;
+                            $(
+                                len = len.saturating_add($field.fixed_len());
+                            )*
+                            len
+                        }
+                    )*
+                }
+            }
+
+            /// Encode this instruction's opcode and body into `writer`.
+            pub(crate) fn encode_into<W>(
+                &self,
+                writer: &mut W,
+            ) -> Result<(), crate::runtime::unit::codec::UnitFormatError>
+            where
+                W: crate::runtime::unit::codec::WriteBytes,
+            {
+                use crate::runtime::unit::codec::FixedEncode;
+
+                match self.kind {
+                    $(
+                        Kind::$name { $( $field, )* } => {
+                            OpCode::$name.encode_fixed(writer)?;
+                            $(
+                                $field.encode_fixed(writer)?;
+                            )*
+                            Ok(())
+                        }
+                    )*
+                }
+            }
+
+            /// Decode a full type-erased instruction from `reader`.
+            pub(crate) fn decode_from<'a, R>(
+                reader: &mut R,
+            ) -> Result<Self, crate::runtime::unit::codec::UnitFormatError>
+            where
+                R: crate::runtime::unit::codec::ReadBytes<'a>,
+            {
+                let opcode =
+                    <OpCode as crate::runtime::unit::codec::FixedDecode>::decode_fixed(reader)?;
+
+                let kind = match opcode {
+                    $(
+                        OpCode::$name => <body::$name as InstBody>::decode_body(reader)?.into_kind(),
+                    )*
+                };
+
+                Ok(Self { kind })
+            }
+        }
+    };
+}
+
+define_instructions! {
+    0 => Allocate { size: usize },
+    1 => Not { addr: Address, out: Output },
+    2 => Neg { addr: Address, out: Output },
+    3 => Closure { hash: Hash, addr: Address, count: usize, out: Output },
+    4 => CallOffset { offset: usize, call: crate::runtime::Call, addr: Address, args: usize, out: Output },
+    5 => Call { hash: Hash, addr: Address, args: usize, out: Output },
+    6 => CallAssociated { hash: Hash, addr: Address, args: usize, out: Output },
+    7 => LoadInstanceFn { addr: Address, hash: Hash, out: Output },
+    8 => CallFn { function: Address, addr: Address, args: usize, out: Output },
+    9 => IndexGet { target: Address, index: Address, out: Output },
+    10 => TupleIndexSet { target: Address, index: usize, value: Address },
+    11 => TupleIndexGetAt { addr: Address, index: usize, out: Output },
+    12 => TupleIndexGetBackAt { addr: Address, index: usize, out: Output },
+    13 => ObjectIndexSet { target: Address, slot: usize, value: Address },
+    14 => ObjectIndexGetAt { addr: Address, slot: usize, out: Output },
+    15 => IndexSet { target: Address, index: Address, value: Address },
+    16 => Await { addr: Address, out: Output },
+    17 => Select { addr: Address, len: usize, value: Output },
+    18 => LoadFn { hash: Hash, out: Output },
+    19 => Store { value: InstValue, out: Output },
+    20 => Copy { addr: Address, out: Output },
+    21 => Move { addr: Address, out: Output },
+    22 => Drop { set: usize },
+    23 => Swap { a: Address, b: Address },
+    24 => Return { addr: Address },
+    25 => ReturnUnit {},
+    26 => Jump { jump: usize },
+    27 => JumpIf { cond: Address, jump: usize },
+    28 => JumpIfNot { cond: Address, jump: usize },
+    29 => Vec { addr: Address, count: usize, out: Output },
+    30 => Tuple1 { addr: [Address; 1], out: Output },
+    31 => Tuple2 { addr: [Address; 2], out: Output },
+    32 => Tuple3 { addr: [Address; 3], out: Output },
+    33 => Tuple4 { addr: [Address; 4], out: Output },
+    34 => Tuple { addr: Address, count: usize, out: Output },
+    35 => Environment { addr: Address, count: usize, out: Output },
+    36 => Object { addr: Address, slot: usize, out: Output },
+    37 => Range { range: InstRange, out: Output },
+    38 => Struct { addr: Address, hash: Hash, out: Output },
+    39 => ConstConstruct { addr: Address, hash: Hash, count: usize, out: Output },
+    40 => String { slot: usize, out: Output },
+    41 => Bytes { slot: usize, out: Output },
+    42 => GlobalGet { slot: usize, out: Output },
+    43 => GlobalSet { slot: usize, value: Address },
+    44 => StringConcat { addr: Address, len: usize, size_hint: usize, out: Output },
+    45 => Format { addr: Address, spec: FormatSpec, out: Output },
+    46 => Try { addr: Address, out: Output },
+    47 => EqChar { addr: Address, value: char, out: Output },
+    48 => EqSigned { addr: Address, value: i64, out: Output },
+    49 => EqUnsigned { addr: Address, value: u64, out: Output },
+    50 => EqBool { addr: Address, value: bool, out: Output },
+    51 => EqString { addr: Address, slot: usize, out: Output },
+    52 => EqBytes { addr: Address, slot: usize, out: Output },
+    53 => MatchType { hash: Hash, variant_hash: Hash, addr: Address, out: Output },
+    54 => MatchSequence { hash: Hash, len: usize, exact: bool, addr: Address, out: Output },
+    55 => MatchObject { slot: usize, exact: bool, addr: Address, out: Output },
+    56 => Yield { addr: Address, out: Output },
+    57 => YieldUnit { out: Output },
+    58 => Op { op: InstOp, a: Address, b: Address, out: Output },
+    59 => Arithmetic { op: InstArithmeticOp, a: Address, b: Address, out: Output },
+    60 => Bitwise { op: InstBitwiseOp, a: Address, b: Address, out: Output },
+    61 => Shift { op: InstShiftOp, a: Address, b: Address, out: Output },
+    62 => AssignArithmetic { op: InstArithmeticOp, target: InstTarget, rhs: Address },
+    63 => AssignBitwise { op: InstBitwiseOp, target: InstTarget, rhs: Address },
+    64 => AssignShift { op: InstShiftOp, target: InstTarget, rhs: Address },
+    65 => IterNext { addr: Address, jump: usize, out: Output },
+    66 => Panic { reason: PanicReason },
 }

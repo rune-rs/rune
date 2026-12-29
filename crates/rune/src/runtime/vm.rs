@@ -22,9 +22,8 @@ use super::{
     Output, OwnedTuple, Pair, Panic, Protocol, ProtocolCaller, Range, RangeFrom, RangeFull,
     RangeInclusive, RangeTo, RangeToInclusive, Repr, RttiKind, RuntimeContext, Select,
     SelectFuture, Stack, StoreError, Stream, Type, TypeHash, TypeInfo, TypeOf, Unit,
-    UnitConstContext, UnitFn, UnitStorage, Value, Vec, VmDiagnostics, VmDiagnosticsObj, VmError,
-    VmErrorKind, VmExecution, VmHalt, VmIntegerRepr, VmOutcome, VmRandom, VmSendExecution,
-    Worklist,
+    UnitConstContext, UnitFn, Value, Vec, VmDiagnostics, VmDiagnosticsObj, VmError, VmErrorKind,
+    VmExecution, VmHalt, VmIntegerRepr, VmOutcome, VmRandom, VmSendExecution, Worklist,
 };
 
 /// Helper to take a value, replacing the old one with empty.
@@ -3355,300 +3354,313 @@ impl Vm {
                 return Ok(VmHalt::Limited);
             }
 
-            let Some((inst, inst_len)) = self.unit.instruction_at(self.ip)? else {
+            let Some(mut cursor) = self.unit.instructions().cursor_at(self.ip) else {
                 return Err(VmError::new(VmErrorKind::IpOutOfBounds {
                     ip: self.ip,
                     length: self.unit.instructions().end(),
                 }));
             };
 
-            tracing::trace!(ip = ?self.ip, ?inst);
+            let start_remaining = cursor.remaining();
+            let op = cursor
+                .read_opcode()
+                .map_err(|_| super::unit::BadInstruction { ip: self.ip })?;
 
-            self.ip = self.ip.wrapping_add(inst_len);
-            self.last_ip_len = inst_len as u8;
+            macro_rules! decode_body {
+                ($body:ty) => {{
+                    let body = <$body as inst::InstBody>::decode_body(&mut cursor)
+                        .map_err(|_| super::unit::BadInstruction { ip: self.ip })?;
+                    let inst_len = start_remaining.wrapping_sub(cursor.remaining());
+                    tracing::trace!(ip = ?self.ip, ?op, ?body);
+                    self.ip = self.ip.wrapping_add(inst_len);
+                    self.last_ip_len = inst_len as u8;
+                    body
+                }};
+            }
 
-            match inst.kind {
-                inst::Kind::Allocate { size } => {
-                    self.op_allocate(size)?;
+            match op {
+                inst::OpCode::Allocate => {
+                    let body = decode_body!(inst::body::Allocate);
+                    self.op_allocate(body.size)?;
                 }
-                inst::Kind::Not { addr, out } => {
-                    self.op_not(addr, out)?;
+                inst::OpCode::Not => {
+                    let body = decode_body!(inst::body::Not);
+                    self.op_not(body.addr, body.out)?;
                 }
-                inst::Kind::Neg { addr, out } => {
-                    self.op_neg(addr, out)?;
+                inst::OpCode::Neg => {
+                    let body = decode_body!(inst::body::Neg);
+                    self.op_neg(body.addr, body.out)?;
                 }
-                inst::Kind::Closure {
-                    hash,
-                    addr,
-                    count,
-                    out,
-                } => {
-                    self.op_closure(hash, addr, count, out)?;
+                inst::OpCode::Closure => {
+                    let body = decode_body!(inst::body::Closure);
+                    self.op_closure(body.hash, body.addr, body.count, body.out)?;
                 }
-                inst::Kind::Call {
-                    hash,
-                    addr,
-                    args,
-                    out,
-                } => {
-                    self.op_call(hash, addr, args, out)?;
+                inst::OpCode::Call => {
+                    let body = decode_body!(inst::body::Call);
+                    self.op_call(body.hash, body.addr, body.args, body.out)?;
                 }
-                inst::Kind::CallOffset {
-                    offset,
-                    call,
-                    addr,
-                    args,
-                    out,
-                } => {
-                    self.op_call_offset(offset, call, addr, args, out)?;
+                inst::OpCode::CallOffset => {
+                    let body = decode_body!(inst::body::CallOffset);
+                    self.op_call_offset(body.offset, body.call, body.addr, body.args, body.out)?;
                 }
-                inst::Kind::CallAssociated {
-                    hash,
-                    addr,
-                    args,
-                    out,
-                } => {
-                    self.op_call_associated(hash, addr, args, out)?;
+                inst::OpCode::CallAssociated => {
+                    let body = decode_body!(inst::body::CallAssociated);
+                    self.op_call_associated(body.hash, body.addr, body.args, body.out)?;
                 }
-                inst::Kind::CallFn {
-                    function,
-                    addr,
-                    args,
-                    out,
-                } => {
-                    if let Some(reason) = self.op_call_fn(function, addr, args, out)? {
+                inst::OpCode::CallFn => {
+                    let body = decode_body!(inst::body::CallFn);
+                    if let Some(reason) =
+                        self.op_call_fn(body.function, body.addr, body.args, body.out)?
+                    {
                         return Ok(reason);
                     }
                 }
-                inst::Kind::LoadInstanceFn { addr, hash, out } => {
-                    self.op_load_instance_fn(addr, hash, out)?;
+                inst::OpCode::LoadInstanceFn => {
+                    let body = decode_body!(inst::body::LoadInstanceFn);
+                    self.op_load_instance_fn(body.addr, body.hash, body.out)?;
                 }
-                inst::Kind::IndexGet { target, index, out } => {
-                    self.op_index_get(target, index, out)?;
+                inst::OpCode::IndexGet => {
+                    let body = decode_body!(inst::body::IndexGet);
+                    self.op_index_get(body.target, body.index, body.out)?;
                 }
-                inst::Kind::TupleIndexSet {
-                    target,
-                    index,
-                    value,
-                } => {
-                    self.op_tuple_index_set(target, index, value)?;
+                inst::OpCode::TupleIndexSet => {
+                    let body = decode_body!(inst::body::TupleIndexSet);
+                    self.op_tuple_index_set(body.target, body.index, body.value)?;
                 }
-                inst::Kind::TupleIndexGetAt { addr, index, out } => {
-                    self.op_tuple_index_get_at(addr, index, out)?;
+                inst::OpCode::TupleIndexGetAt => {
+                    let body = decode_body!(inst::body::TupleIndexGetAt);
+                    self.op_tuple_index_get_at(body.addr, body.index, body.out)?;
                 }
-                inst::Kind::TupleIndexGetBackAt { addr, index, out } => {
-                    self.op_tuple_index_get_back_at(addr, index, out)?;
+                inst::OpCode::TupleIndexGetBackAt => {
+                    let body = decode_body!(inst::body::TupleIndexGetBackAt);
+                    self.op_tuple_index_get_back_at(body.addr, body.index, body.out)?;
                 }
-                inst::Kind::ObjectIndexSet {
-                    target,
-                    slot,
-                    value,
-                } => {
-                    self.op_object_index_set(target, slot, value)?;
+                inst::OpCode::ObjectIndexSet => {
+                    let body = decode_body!(inst::body::ObjectIndexSet);
+                    self.op_object_index_set(body.target, body.slot, body.value)?;
                 }
-                inst::Kind::ObjectIndexGetAt { addr, slot, out } => {
-                    self.op_object_index_get_at(addr, slot, out)?;
+                inst::OpCode::ObjectIndexGetAt => {
+                    let body = decode_body!(inst::body::ObjectIndexGetAt);
+                    self.op_object_index_get_at(body.addr, body.slot, body.out)?;
                 }
-                inst::Kind::IndexSet {
-                    target,
-                    index,
-                    value,
-                } => {
-                    self.op_index_set(target, index, value)?;
+                inst::OpCode::IndexSet => {
+                    let body = decode_body!(inst::body::IndexSet);
+                    self.op_index_set(body.target, body.index, body.value)?;
                 }
-                inst::Kind::Return { addr } => {
-                    if let Some(out) = self.op_return(addr)? {
+                inst::OpCode::Return => {
+                    let body = decode_body!(inst::body::Return);
+                    if let Some(out) = self.op_return(body.addr)? {
                         return Ok(VmHalt::Exited(out.as_addr()));
                     }
                 }
-                inst::Kind::ReturnUnit => {
+                inst::OpCode::ReturnUnit => {
+                    let _ = decode_body!(inst::body::ReturnUnit);
                     if let Some(out) = self.op_return_unit()? {
                         return Ok(VmHalt::Exited(out.as_addr()));
                     }
                 }
-                inst::Kind::Await { addr, out } => {
-                    if let Some(future) = self.op_await(addr, out)? {
-                        return Ok(VmHalt::Awaited(Awaited::Future(future, out)));
+                inst::OpCode::Await => {
+                    let body = decode_body!(inst::body::Await);
+                    if let Some(future) = self.op_await(body.addr, body.out)? {
+                        return Ok(VmHalt::Awaited(Awaited::Future(future, body.out)));
                     }
                 }
-                inst::Kind::Select { addr, len, value } => {
-                    if let Some(select) = self.op_select(addr, len, value)? {
-                        return Ok(VmHalt::Awaited(Awaited::Select(select, value)));
+                inst::OpCode::Select => {
+                    let body = decode_body!(inst::body::Select);
+                    if let Some(select) = self.op_select(body.addr, body.len, body.value)? {
+                        return Ok(VmHalt::Awaited(Awaited::Select(select, body.value)));
                     }
                 }
-                inst::Kind::LoadFn { hash, out } => {
-                    self.op_load_fn(hash, out)?;
+                inst::OpCode::LoadFn => {
+                    let body = decode_body!(inst::body::LoadFn);
+                    self.op_load_fn(body.hash, body.out)?;
                 }
-                inst::Kind::Store { value, out } => {
-                    self.op_store(value, out)?;
+                inst::OpCode::Store => {
+                    let body = decode_body!(inst::body::Store);
+                    self.op_store(body.value, body.out)?;
                 }
-                inst::Kind::Copy { addr, out } => {
-                    self.op_copy(addr, out)?;
+                inst::OpCode::Copy => {
+                    let body = decode_body!(inst::body::Copy);
+                    self.op_copy(body.addr, body.out)?;
                 }
-                inst::Kind::Move { addr, out } => {
-                    self.op_move(addr, out)?;
+                inst::OpCode::Move => {
+                    let body = decode_body!(inst::body::Move);
+                    self.op_move(body.addr, body.out)?;
                 }
-                inst::Kind::Drop { set } => {
-                    self.op_drop(set)?;
+                inst::OpCode::Drop => {
+                    let body = decode_body!(inst::body::Drop);
+                    self.op_drop(body.set)?;
                 }
-                inst::Kind::Swap { a, b } => {
-                    self.op_swap(a, b)?;
+                inst::OpCode::Swap => {
+                    let body = decode_body!(inst::body::Swap);
+                    self.op_swap(body.a, body.b)?;
                 }
-                inst::Kind::Jump { jump } => {
-                    self.op_jump(jump)?;
+                inst::OpCode::Jump => {
+                    let body = decode_body!(inst::body::Jump);
+                    self.op_jump(body.jump)?;
                 }
-                inst::Kind::JumpIf { cond, jump } => {
-                    self.op_jump_if(cond, jump)?;
+                inst::OpCode::JumpIf => {
+                    let body = decode_body!(inst::body::JumpIf);
+                    self.op_jump_if(body.cond, body.jump)?;
                 }
-                inst::Kind::JumpIfNot { cond, jump } => {
-                    self.op_jump_if_not(cond, jump)?;
+                inst::OpCode::JumpIfNot => {
+                    let body = decode_body!(inst::body::JumpIfNot);
+                    self.op_jump_if_not(body.cond, body.jump)?;
                 }
-                inst::Kind::Vec { addr, count, out } => {
-                    self.op_vec(addr, count, out)?;
+                inst::OpCode::Vec => {
+                    let body = decode_body!(inst::body::Vec);
+                    self.op_vec(body.addr, body.count, body.out)?;
                 }
-                inst::Kind::Tuple { addr, count, out } => {
-                    self.op_tuple(addr, count, out)?;
+                inst::OpCode::Tuple => {
+                    let body = decode_body!(inst::body::Tuple);
+                    self.op_tuple(body.addr, body.count, body.out)?;
                 }
-                inst::Kind::Tuple1 { addr, out } => {
-                    self.op_tuple_n(&addr[..], out)?;
+                inst::OpCode::Tuple1 => {
+                    let body = decode_body!(inst::body::Tuple1);
+                    self.op_tuple_n(&body.addr[..], body.out)?;
                 }
-                inst::Kind::Tuple2 { addr, out } => {
-                    self.op_tuple_n(&addr[..], out)?;
+                inst::OpCode::Tuple2 => {
+                    let body = decode_body!(inst::body::Tuple2);
+                    self.op_tuple_n(&body.addr[..], body.out)?;
                 }
-                inst::Kind::Tuple3 { addr, out } => {
-                    self.op_tuple_n(&addr[..], out)?;
+                inst::OpCode::Tuple3 => {
+                    let body = decode_body!(inst::body::Tuple3);
+                    self.op_tuple_n(&body.addr[..], body.out)?;
                 }
-                inst::Kind::Tuple4 { addr, out } => {
-                    self.op_tuple_n(&addr[..], out)?;
+                inst::OpCode::Tuple4 => {
+                    let body = decode_body!(inst::body::Tuple4);
+                    self.op_tuple_n(&body.addr[..], body.out)?;
                 }
-                inst::Kind::Environment { addr, count, out } => {
-                    self.op_environment(addr, count, out)?;
+                inst::OpCode::Environment => {
+                    let body = decode_body!(inst::body::Environment);
+                    self.op_environment(body.addr, body.count, body.out)?;
                 }
-                inst::Kind::Object { addr, slot, out } => {
-                    self.op_object(addr, slot, out)?;
+                inst::OpCode::Object => {
+                    let body = decode_body!(inst::body::Object);
+                    self.op_object(body.addr, body.slot, body.out)?;
                 }
-                inst::Kind::Range { range, out } => {
-                    self.op_range(range, out)?;
+                inst::OpCode::Range => {
+                    let body = decode_body!(inst::body::Range);
+                    self.op_range(body.range, body.out)?;
                 }
-                inst::Kind::Struct { addr, hash, out } => {
-                    self.op_struct(addr, hash, out)?;
+                inst::OpCode::Struct => {
+                    let body = decode_body!(inst::body::Struct);
+                    self.op_struct(body.addr, body.hash, body.out)?;
                 }
-                inst::Kind::ConstConstruct {
-                    addr,
-                    hash,
-                    count,
-                    out,
-                } => {
-                    self.op_const_construct(addr, hash, count, out)?;
+                inst::OpCode::ConstConstruct => {
+                    let body = decode_body!(inst::body::ConstConstruct);
+                    self.op_const_construct(body.addr, body.hash, body.count, body.out)?;
                 }
-                inst::Kind::String { slot, out } => {
-                    self.op_string(slot, out)?;
+                inst::OpCode::String => {
+                    let body = decode_body!(inst::body::String);
+                    self.op_string(body.slot, body.out)?;
                 }
-                inst::Kind::GlobalGet { slot, out } => {
-                    self.op_global_get(slot, out)?;
+                inst::OpCode::GlobalGet => {
+                    let body = decode_body!(inst::body::GlobalGet);
+                    self.op_global_get(body.slot, body.out)?;
                 }
-                inst::Kind::GlobalSet { slot, value } => {
-                    self.op_global_set(slot, value)?;
+                inst::OpCode::GlobalSet => {
+                    let body = decode_body!(inst::body::GlobalSet);
+                    self.op_global_set(body.slot, body.value)?;
                 }
-                inst::Kind::Bytes { slot, out } => {
-                    self.op_bytes(slot, out)?;
+                inst::OpCode::Bytes => {
+                    let body = decode_body!(inst::body::Bytes);
+                    self.op_bytes(body.slot, body.out)?;
                 }
-                inst::Kind::StringConcat {
-                    addr,
-                    len,
-                    size_hint,
-                    out,
-                } => {
-                    self.op_string_concat(addr, len, size_hint, out)?;
+                inst::OpCode::StringConcat => {
+                    let body = decode_body!(inst::body::StringConcat);
+                    self.op_string_concat(body.addr, body.len, body.size_hint, body.out)?;
                 }
-                inst::Kind::Format { addr, spec, out } => {
-                    self.op_format(addr, spec, out)?;
+                inst::OpCode::Format => {
+                    let body = decode_body!(inst::body::Format);
+                    self.op_format(body.addr, body.spec, body.out)?;
                 }
-                inst::Kind::Try { addr, out } => {
-                    if let Some(out) = self.op_try(addr, out)? {
+                inst::OpCode::Try => {
+                    let body = decode_body!(inst::body::Try);
+                    if let Some(out) = self.op_try(body.addr, body.out)? {
                         return Ok(VmHalt::Exited(out.as_addr()));
                     }
                 }
-                inst::Kind::EqChar { addr, value, out } => {
-                    self.op_eq_character(addr, value, out)?;
+                inst::OpCode::EqChar => {
+                    let body = decode_body!(inst::body::EqChar);
+                    self.op_eq_character(body.addr, body.value, body.out)?;
                 }
-                inst::Kind::EqUnsigned { addr, value, out } => {
-                    self.op_eq_unsigned(addr, value, out)?;
+                inst::OpCode::EqUnsigned => {
+                    let body = decode_body!(inst::body::EqUnsigned);
+                    self.op_eq_unsigned(body.addr, body.value, body.out)?;
                 }
-                inst::Kind::EqSigned { addr, value, out } => {
-                    self.op_eq_signed(addr, value, out)?;
+                inst::OpCode::EqSigned => {
+                    let body = decode_body!(inst::body::EqSigned);
+                    self.op_eq_signed(body.addr, body.value, body.out)?;
                 }
-                inst::Kind::EqBool {
-                    addr,
-                    value: boolean,
-                    out,
-                } => {
-                    self.op_eq_bool(addr, boolean, out)?;
+                inst::OpCode::EqBool => {
+                    let body = decode_body!(inst::body::EqBool);
+                    self.op_eq_bool(body.addr, body.value, body.out)?;
                 }
-                inst::Kind::EqString { addr, slot, out } => {
-                    self.op_eq_string(addr, slot, out)?;
+                inst::OpCode::EqString => {
+                    let body = decode_body!(inst::body::EqString);
+                    self.op_eq_string(body.addr, body.slot, body.out)?;
                 }
-                inst::Kind::EqBytes { addr, slot, out } => {
-                    self.op_eq_bytes(addr, slot, out)?;
+                inst::OpCode::EqBytes => {
+                    let body = decode_body!(inst::body::EqBytes);
+                    self.op_eq_bytes(body.addr, body.slot, body.out)?;
                 }
-                inst::Kind::MatchType {
-                    hash,
-                    variant_hash,
-                    addr,
-                    out,
-                } => {
-                    self.op_match_type(hash, variant_hash, addr, out)?;
+                inst::OpCode::MatchType => {
+                    let body = decode_body!(inst::body::MatchType);
+                    self.op_match_type(body.hash, body.variant_hash, body.addr, body.out)?;
                 }
-                inst::Kind::MatchSequence {
-                    hash,
-                    len,
-                    exact,
-                    addr,
-                    out,
-                } => {
-                    self.op_match_sequence(hash, len, exact, addr, out)?;
+                inst::OpCode::MatchSequence => {
+                    let body = decode_body!(inst::body::MatchSequence);
+                    self.op_match_sequence(body.hash, body.len, body.exact, body.addr, body.out)?;
                 }
-                inst::Kind::MatchObject {
-                    slot,
-                    exact,
-                    addr,
-                    out,
-                } => {
-                    self.op_match_object(slot, exact, addr, out)?;
+                inst::OpCode::MatchObject => {
+                    let body = decode_body!(inst::body::MatchObject);
+                    self.op_match_object(body.slot, body.exact, body.addr, body.out)?;
                 }
-                inst::Kind::Yield { addr, out } => {
-                    return Ok(VmHalt::Yielded(Some(addr), out));
+                inst::OpCode::Yield => {
+                    let body = decode_body!(inst::body::Yield);
+                    return Ok(VmHalt::Yielded(Some(body.addr), body.out));
                 }
-                inst::Kind::YieldUnit { out } => {
-                    return Ok(VmHalt::Yielded(None, out));
+                inst::OpCode::YieldUnit => {
+                    let body = decode_body!(inst::body::YieldUnit);
+                    return Ok(VmHalt::Yielded(None, body.out));
                 }
-                inst::Kind::Op { op, a, b, out } => {
-                    self.op_op(op, a, b, out)?;
+                inst::OpCode::Op => {
+                    let body = decode_body!(inst::body::Op);
+                    self.op_op(body.op, body.a, body.b, body.out)?;
                 }
-                inst::Kind::Arithmetic { op, a, b, out } => {
-                    self.op_arithmetic(op, a, b, out)?;
+                inst::OpCode::Arithmetic => {
+                    let body = decode_body!(inst::body::Arithmetic);
+                    self.op_arithmetic(body.op, body.a, body.b, body.out)?;
                 }
-                inst::Kind::Bitwise { op, a, b, out } => {
-                    self.op_bitwise(op, a, b, out)?;
+                inst::OpCode::Bitwise => {
+                    let body = decode_body!(inst::body::Bitwise);
+                    self.op_bitwise(body.op, body.a, body.b, body.out)?;
                 }
-                inst::Kind::Shift { op, a, b, out } => {
-                    self.op_shift(op, a, b, out)?;
+                inst::OpCode::Shift => {
+                    let body = decode_body!(inst::body::Shift);
+                    self.op_shift(body.op, body.a, body.b, body.out)?;
                 }
-                inst::Kind::AssignArithmetic { op, target, rhs } => {
-                    self.op_assign_arithmetic(op, target, rhs)?;
+                inst::OpCode::AssignArithmetic => {
+                    let body = decode_body!(inst::body::AssignArithmetic);
+                    self.op_assign_arithmetic(body.op, body.target, body.rhs)?;
                 }
-                inst::Kind::AssignBitwise { op, target, rhs } => {
-                    self.op_assign_bitwise(op, target, rhs)?;
+                inst::OpCode::AssignBitwise => {
+                    let body = decode_body!(inst::body::AssignBitwise);
+                    self.op_assign_bitwise(body.op, body.target, body.rhs)?;
                 }
-                inst::Kind::AssignShift { op, target, rhs } => {
-                    self.op_assign_shift(op, target, rhs)?;
+                inst::OpCode::AssignShift => {
+                    let body = decode_body!(inst::body::AssignShift);
+                    self.op_assign_shift(body.op, body.target, body.rhs)?;
                 }
-                inst::Kind::IterNext { addr, jump, out } => {
-                    self.op_iter_next(addr, jump, out)?;
+                inst::OpCode::IterNext => {
+                    let body = decode_body!(inst::body::IterNext);
+                    self.op_iter_next(body.addr, body.jump, body.out)?;
                 }
-                inst::Kind::Panic { reason } => {
+                inst::OpCode::Panic => {
+                    let body = decode_body!(inst::body::Panic);
                     return Err(VmError::new(VmErrorKind::Panic {
-                        reason: Panic::from(reason),
+                        reason: Panic::from(body.reason),
                     }));
                 }
             }

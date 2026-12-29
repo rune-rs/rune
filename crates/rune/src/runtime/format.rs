@@ -3,7 +3,7 @@
 use core::fmt;
 use core::iter;
 use core::mem::take;
-use core::num::NonZeroUsize;
+use core::num::{NonZeroU32, NonZeroUsize};
 use core::str;
 
 #[cfg(feature = "musli02")]
@@ -70,18 +70,20 @@ pub struct Format {
 #[try_clone(copy)]
 #[non_exhaustive]
 pub struct FormatSpec {
-    /// Formatting flags.
-    pub(crate) flags: Flags,
-    /// The fill character.
-    pub(crate) fill: char,
+    /// Formatting flags (low 4 bits).
+    flags: u8,
     /// The alignment specification.
-    pub(crate) align: Alignment,
-    /// Formatting width.
-    pub(crate) width: Option<NonZeroUsize>,
-    /// Formatting precision, which may be zero.
-    pub(crate) precision: Option<usize>,
+    align: Alignment,
     /// The type specification.
-    pub(crate) format_type: Type,
+    format_type: Type,
+    /// Whether an explicit precision is stored in `precision`.
+    has_precision: bool,
+    /// The fill character.
+    fill: char,
+    /// Formatting width.
+    width: Option<NonZeroU32>,
+    /// Formatting precision, which may be zero when `has_precision` is true.
+    precision: u32,
 }
 
 /// How a value is padded out to the width it was written with.
@@ -110,14 +112,63 @@ impl FormatSpec {
         precision: Option<usize>,
         format_type: Type,
     ) -> Self {
+        let width = width.and_then(|n| {
+            let value = u32::try_from(n.get()).unwrap_or(u32::MAX);
+            NonZeroU32::new(value)
+        });
+        let precision = precision.map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+
+        Self::from_parts(flags, fill, align, width, precision, format_type)
+    }
+
+    #[inline]
+    pub(crate) fn from_parts(
+        flags: Flags,
+        fill: char,
+        align: Alignment,
+        width: Option<NonZeroU32>,
+        precision: Option<u32>,
+        format_type: Type,
+    ) -> Self {
         Self {
-            flags,
-            fill,
+            flags: (flags.into_u32() & Flags::KNOWN_MASK) as u8,
             align,
-            width,
-            precision,
             format_type,
+            has_precision: precision.is_some(),
+            fill,
+            width,
+            precision: precision.unwrap_or(0),
         }
+    }
+
+    #[inline]
+    pub(crate) fn flags(&self) -> Flags {
+        Flags::from(u32::from(self.flags))
+    }
+
+    #[inline]
+    pub(crate) fn fill(&self) -> char {
+        self.fill
+    }
+
+    #[inline]
+    pub(crate) fn align(&self) -> Alignment {
+        self.align
+    }
+
+    #[inline]
+    pub(crate) fn width(&self) -> Option<NonZeroU32> {
+        self.width
+    }
+
+    #[inline]
+    pub(crate) fn precision(&self) -> Option<u32> {
+        self.has_precision.then_some(self.precision)
+    }
+
+    #[inline]
+    pub(crate) fn format_type(&self) -> Type {
+        self.format_type
     }
 
     /// The padding a value which is not a number is written with.
@@ -142,13 +193,15 @@ impl FormatSpec {
 
     /// get traits out of a floating point number.
     fn float_traits(&self, n: f64) -> (f64, Padding) {
-        if self.flags.test(Flag::SignAwareZeroPad) {
+        let flags = self.flags();
+
+        if flags.test(Flag::SignAwareZeroPad) {
             if n.is_sign_negative() {
                 (-n, self.zero_padding(Some('-')))
             } else {
                 (n, self.zero_padding(self.zero_pad_sign()))
             }
-        } else if self.flags.test(Flag::SignPlus) && n.is_sign_positive() {
+        } else if flags.test(Flag::SignPlus) && n.is_sign_positive() {
             (
                 n,
                 Padding {
@@ -167,7 +220,7 @@ impl FormatSpec {
     /// separately, and one which was asked for with `+` has to be written here
     /// as well as the one a negative number carries.
     fn zero_pad_sign(&self) -> Option<char> {
-        if self.flags.test(Flag::SignPlus) {
+        if self.flags().test(Flag::SignPlus) {
             return Some('+');
         }
 
@@ -176,9 +229,11 @@ impl FormatSpec {
 
     /// get traits out of an unsigned integer.
     fn uint_traits(&self, n: u64) -> (u64, Padding) {
-        if self.flags.test(Flag::SignAwareZeroPad) {
+        let flags = self.flags();
+
+        if flags.test(Flag::SignAwareZeroPad) {
             (n, self.zero_padding(self.zero_pad_sign()))
-        } else if self.flags.test(Flag::SignPlus) {
+        } else if flags.test(Flag::SignPlus) {
             (
                 n,
                 Padding {
@@ -198,8 +253,9 @@ impl FormatSpec {
     /// number because the magnitude of the smallest signed number is not one.
     fn int_traits(&self, n: i64) -> (u64, Padding) {
         let magnitude = n.unsigned_abs();
+        let flags = self.flags();
 
-        if self.flags.test(Flag::SignAwareZeroPad) {
+        if flags.test(Flag::SignAwareZeroPad) {
             if n < 0 {
                 (magnitude, self.zero_padding(Some('-')))
             } else {
@@ -213,7 +269,7 @@ impl FormatSpec {
                     ..self.padding()
                 },
             )
-        } else if self.flags.test(Flag::SignPlus) {
+        } else if flags.test(Flag::SignPlus) {
             (
                 magnitude,
                 Padding {
@@ -235,12 +291,12 @@ impl FormatSpec {
 
     /// Write a string, which the precision cuts short.
     fn format_str(&self, buf: &mut String, s: &str) -> alloc::Result<()> {
-        let Some(precision) = self.precision else {
+        let Some(precision) = self.precision() else {
             buf.try_push_str(s)?;
             return Ok(());
         };
 
-        for c in s.chars().take(precision) {
+        for c in s.chars().take(precision as usize) {
             buf.try_push(c)?;
         }
 
@@ -249,8 +305,8 @@ impl FormatSpec {
 
     /// Format the given float.
     fn format_float(&self, buf: &mut String, n: f64) -> alloc::Result<()> {
-        if let Some(precision) = self.precision {
-            write!(buf, "{:.*}", precision, n)?;
+        if let Some(precision) = self.precision() {
+            write!(buf, "{:.*}", precision as usize, n)?;
         } else {
             let mut buffer = ryu::Buffer::new();
             buf.try_push_str(buffer.format(n))?;
@@ -286,7 +342,7 @@ impl FormatSpec {
 
         let (f, buf) = f.parts_mut();
 
-        let mut w = self.width.map(|n| n.get()).unwrap_or_default();
+        let mut w = self.width.map(|n| n.get() as usize).unwrap_or_default();
 
         w = w
             .saturating_sub(buf.chars().count())
@@ -468,7 +524,7 @@ impl FormatSpec {
     /// The prefix a number written in a radix carries when one was asked for
     /// with `#`.
     fn radix_prefix(&self, prefix: &'static str) -> &'static str {
-        if self.flags.test(Flag::Alternate) {
+        if self.flags().test(Flag::Alternate) {
             prefix
         } else {
             ""
@@ -576,14 +632,16 @@ impl FormatSpec {
 impl fmt::Display for FormatSpec {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let precision = self.precision();
+
         write!(
             f,
             "format(fill = {fill:?}, align = {align}, flags = {flags:?}, width = {width}, precision = {precision}, format_type = {format_type})",
             fill = self.fill,
             align = self.align,
-            flags = self.flags,
+            flags = self.flags(),
             width = OptionDebug(self.width.as_ref()),
-            precision = OptionDebug(self.precision.as_ref()),
+            precision = OptionDebug(precision.as_ref()),
             format_type = self.format_type
         )
     }
@@ -743,6 +801,21 @@ pub enum Flag {
 pub struct Flags(u32);
 
 impl Flags {
+    pub(crate) const KNOWN_MASK: u32 = (1 << Flag::SignPlus as u32)
+        | (1 << Flag::SignMinus as u32)
+        | (1 << Flag::Alternate as u32)
+        | (1 << Flag::SignAwareZeroPad as u32);
+
+    /// Construct flags from raw bits, rejecting any unknown bits.
+    #[inline]
+    pub(crate) fn from_bits(bits: u32) -> Option<Self> {
+        if bits & !Self::KNOWN_MASK != 0 {
+            None
+        } else {
+            Some(Self(bits))
+        }
+    }
+
     /// Check if the set of flags is empty.
     #[inline]
     pub fn is_empty(self) -> bool {

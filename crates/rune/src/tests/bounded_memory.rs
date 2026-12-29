@@ -181,10 +181,10 @@ fn compiling_past_the_limit_is_an_error() {
 #[test]
 fn a_size_hint_carried_by_a_unit_does_not_decide_what_is_reserved() {
     use crate::runtime::inst::Kind;
-    use crate::runtime::unit::{DefaultStorage, UnitEncoder, UnitFn};
+    use crate::runtime::unit::{Instructions, UnitFn};
     use crate::runtime::{Address, Call, Inst, Output, StaticString, Unit};
 
-    let mut storage = DefaultStorage::default();
+    let mut storage = Instructions::default();
 
     for kind in [
         Kind::Allocate { size: 2 },

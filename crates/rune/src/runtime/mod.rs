@@ -180,8 +180,8 @@ mod type_of;
 pub use self::type_of::{MaybeTypeOf, TypeHash, TypeOf};
 
 pub mod unit;
+pub use self::unit::Unit;
 pub(crate) use self::unit::UnitFn;
-pub use self::unit::{Unit, UnitStorage};
 
 mod value;
 pub use self::value::{

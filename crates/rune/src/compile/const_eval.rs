@@ -36,7 +36,7 @@ use crate::hir;
 use crate::indexing::{self, FunctionAst, Indexed};
 use crate::query::{Query, Used};
 use crate::runtime::debug::{DebugArgs, DebugSignature};
-use crate::runtime::unit::DefaultStorage;
+use crate::runtime::unit::Instructions;
 use crate::runtime::{
     budget, inst, Address, Call, ConstValueBuf, FunctionHandler, Globals, Inline, InstValue,
     Memory, Output, Repr, RuntimeContext, Unit, Value, Vm, VmError, VmErrorKind, VmHaltInfo,
@@ -89,7 +89,7 @@ pub(crate) fn build(
     let type_items = core::mem::take(&mut q.inner.indexed_types);
 
     let mut const_unit_builder = UnitBuilder::default();
-    let mut storage = DefaultStorage::default();
+    let mut storage = Instructions::default();
 
     for (location, item) in type_items {
         match q.query_indexed_meta(&location, item, Used::Unused) {
@@ -430,7 +430,7 @@ fn reset_evaluating_slots(globals: &Globals, const_state_slots: &[usize]) {
 fn assemble_item(
     q: &mut Query<'_, '_>,
     unit: &mut UnitBuilder,
-    storage: &mut DefaultStorage,
+    storage: &mut Instructions,
     item_meta: ItemMeta,
     item_work: ConstWork,
     slots: Option<(usize, usize)>,
@@ -571,7 +571,7 @@ fn assemble_item(
 fn assemble_body<'hir>(
     q: &mut Query<'_, '_>,
     unit: &mut UnitBuilder,
-    storage: &mut DefaultStorage,
+    storage: &mut Instructions,
     location: Location,
     hash: Hash,
     slots: Option<(usize, usize)>,

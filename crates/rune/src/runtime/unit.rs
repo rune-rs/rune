@@ -3,18 +3,13 @@
 //! A unit consists of a sequence of instructions, and lookaside tables for
 //! metadata like function locations.
 
-#[cfg(feature = "byte-code")]
-mod byte_code;
+pub(crate) mod codec;
 mod storage;
 
 use core::fmt;
 
 #[cfg(feature = "musli02")]
-use musli_core02::mode::Binary;
-#[cfg(feature = "musli02")]
 use musli_core02::{Decode, Encode};
-#[cfg(feature = "serde")]
-use serde::de::DeserializeOwned;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -28,37 +23,24 @@ use crate::runtime::{
 use crate::sync::Arc;
 use crate::Hash;
 
-pub use self::storage::{ArrayUnit, EncodeError, UnitEncoder, UnitStorage};
 pub(crate) use self::storage::{BadInstruction, BadJump};
-
-#[cfg(feature = "byte-code")]
-pub use self::byte_code::ByteCodeUnit;
-
-/// Default storage implementation to use.
-#[cfg(not(rune_byte_code))]
-pub type DefaultStorage = ArrayUnit;
-/// Default storage implementation to use.
-#[cfg(rune_byte_code)]
-pub type DefaultStorage = ByteCodeUnit;
+pub use self::storage::{EncodeError, Instructions};
 
 /// Instructions and debug info from a single compilation.
 ///
 /// See [`rune::prepare`] for more.
 #[derive(Debug, TryClone, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "serde", serde(bound = "S: Serialize + DeserializeOwned"))]
 #[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
-#[cfg_attr(feature = "musli02", musli(Binary, bound = {S: Encode<Binary>}, decode_bound<'de, A> = {S: Decode<'de, Binary, A>}))]
-#[try_clone(bound = {S: TryClone})]
-pub struct Unit<S = DefaultStorage> {
+pub struct Unit {
     /// The information needed to execute the program.
     #[cfg_attr(feature = "serde", serde(flatten))]
-    logic: Logic<S>,
+    logic: Logic,
     /// Debug info if available for unit.
     debug: Option<Box<DebugInfo>>,
 }
 
-assert_impl!(Unit<DefaultStorage>: Send + Sync);
+assert_impl!(Unit: Send + Sync);
 
 /// Instructions from a single source file.
 #[derive(Debug, TryClone, Default)]
@@ -68,10 +50,9 @@ assert_impl!(Unit<DefaultStorage>: Send + Sync);
     serde(rename = "Unit")
 )]
 #[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
-#[try_clone(bound = {S: TryClone})]
-pub struct Logic<S = DefaultStorage> {
+pub struct Logic {
     /// Storage for the unit.
-    pub(crate) storage: S,
+    pub(crate) storage: Instructions,
     /// Where functions are located in the collection of instructions.
     pub(crate) functions: hash::Map<UnitFn>,
     /// Static strings.
@@ -99,17 +80,17 @@ pub struct Logic<S = DefaultStorage> {
     pub(crate) globals_rev: hash::Map<usize>,
 }
 
-impl<S> crate::runtime::LookupRtti for Unit<S> {
+impl crate::runtime::LookupRtti for Unit {
     #[inline]
     fn lookup_rtti(&self, hash: &Hash) -> Option<&Arc<Rtti>> {
         Unit::lookup_rtti(self, hash)
     }
 }
 
-impl<S> Unit<S> {
+impl Unit {
     /// Constructs a new unit from a pair of data and debug info.
     #[inline]
-    pub fn from_parts(data: Logic<S>, debug: Option<DebugInfo>) -> alloc::Result<Self> {
+    pub fn from_parts(data: Logic, debug: Option<DebugInfo>) -> alloc::Result<Self> {
         Ok(Self {
             logic: data,
             debug: debug.map(Box::try_new).transpose()?,
@@ -120,7 +101,7 @@ impl<S> Unit<S> {
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub(crate) fn new(
-        storage: S,
+        storage: Instructions,
         functions: hash::Map<UnitFn>,
         static_strings: Vec<Arc<StaticString>>,
         static_bytes: Vec<Vec<u8>>,
@@ -151,7 +132,7 @@ impl<S> Unit<S> {
 
     /// Access unit data.
     #[inline]
-    pub fn logic(&self) -> &Logic<S> {
+    pub fn logic(&self) -> &Logic {
         &self.logic
     }
 
@@ -163,7 +144,7 @@ impl<S> Unit<S> {
 
     /// Get raw underlying instructions storage.
     #[inline]
-    pub(crate) fn instructions(&self) -> &S {
+    pub(crate) fn instructions(&self) -> &Instructions {
         &self.logic.storage
     }
 
@@ -296,18 +277,13 @@ impl<S> Unit<S> {
             .enumerate()
             .map(|(slot, init)| (slot, init.as_deref()))
     }
-}
-
-impl<S> Unit<S>
-where
-    S: UnitStorage,
-{
     #[inline]
     pub(crate) fn translate(&self, jump: usize) -> Result<usize, BadJump> {
         self.logic.storage.translate(jump)
     }
 
     /// Get the instruction at the given instruction pointer.
+    #[cfg(feature = "cli")]
     #[inline]
     pub(crate) fn instruction_at(
         &self,

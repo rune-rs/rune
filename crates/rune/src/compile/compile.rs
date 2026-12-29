@@ -12,7 +12,7 @@ use crate::internal_macros::resolve_context;
 use crate::macros::Storage;
 use crate::parse::Resolve;
 use crate::query::{Build, BuildEntry, Query, SecondaryBuild, Used};
-use crate::runtime::unit::UnitEncoder;
+use crate::runtime::unit::Instructions;
 use crate::runtime::Unit;
 use crate::shared::Gen;
 use crate::sync::Arc;
@@ -33,7 +33,7 @@ pub(crate) fn compile(
     options: &Options,
     args: &[String],
     statics: &Statics,
-    unit_storage: &mut dyn UnitEncoder,
+    unit_storage: &mut Instructions,
     const_unit: Option<&mut Option<Arc<Unit>>>,
 ) -> alloc::Result<()> {
     // Shared id generator.
@@ -216,7 +216,7 @@ impl<'arena> CompileBuildEntry<'_, 'arena> {
     fn compile(
         mut self,
         entry: BuildEntry,
-        unit_storage: &mut dyn UnitEncoder,
+        unit_storage: &mut Instructions,
     ) -> compile::Result<()> {
         let BuildEntry { item_meta, build } = entry;
 
