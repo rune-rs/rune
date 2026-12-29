@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798433858483,
+  "lastUpdate": 1798524252665,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -38177,6 +38177,130 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 543,
             "range": "± 3",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "manualmapped",
+            "username": "manualmapped",
+            "email": "132576629+manualmapped@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "8f4794769ad481bd30a2a6b9a701cd46d4eb62f8",
+          "message": "Step through syntax tree children in constant time",
+          "timestamp": "2026-12-28T15:56:44Z",
+          "url": "https://github.com/rune-rs/rune/commit/8f4794769ad481bd30a2a6b9a701cd46d4eb62f8"
+        },
+        "date": 1798524251375,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 11222239,
+            "range": "± 182208",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 6481191,
+            "range": "± 78786",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1128,
+            "range": "± 21",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1794,
+            "range": "± 18",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 248243,
+            "range": "± 9432",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1564387,
+            "range": "± 28015",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 397606245,
+            "range": "± 3316131",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 319811986,
+            "range": "± 2549692",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 14241022,
+            "range": "± 207016",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 36946320,
+            "range": "± 522504",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 915192,
+            "range": "± 9276",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 9871021,
+            "range": "± 106406",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 51980987,
+            "range": "± 1533117",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 8489334,
+            "range": "± 78607",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 316729,
+            "range": "± 4663",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 3548765,
+            "range": "± 42349",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 638,
+            "range": "± 13",
             "unit": "ns/iter"
           }
         ]
