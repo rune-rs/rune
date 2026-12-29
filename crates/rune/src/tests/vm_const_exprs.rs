@@ -662,6 +662,132 @@ fn test_const_fn_after_failed_evaluation() {
 }
 
 #[test]
+fn test_const_from_value_iterative_order_and_cycle() {
+    let result: (Vec<i64>, (i64, i64), Vec<String>, (bool, i64)) = rune! {
+        struct Pair { first, second }
+        enum Choice { NoneVal, Wrap(inner) }
+
+        const DATA = #{
+            zeta: [Some(1), None, Some(2)],
+            alpha: (Pair { second: 20, first: 10 }, Choice::Wrap([3, 4])),
+            middle: #{ c: 3, a: 1, b: 2 },
+        };
+
+        let opts = match DATA.zeta {
+            [Some(a), None, Some(b)] => [a, b],
+            _ => [],
+        };
+
+        let pair = (DATA.alpha.0.first, DATA.alpha.0.second);
+        let keys = DATA.middle.keys().collect::<Vec>();
+        keys.sort();
+        let nested_ok = match DATA.alpha.1 {
+            Choice::Wrap([3, 4]) => true,
+            _ => false,
+        };
+        let sum = DATA.middle.a + DATA.middle.b + DATA.middle.c;
+        (opts, pair, keys, (nested_ok, sum))
+    };
+
+    assert_eq!(
+        result,
+        (
+            vec![1, 2],
+            (10, 20),
+            vec![String::from("a"), String::from("b"), String::from("c")],
+            (true, 6),
+        )
+    );
+
+    let mut sources = crate::tests::sources(
+        r#"
+        const CYCLE = {
+            let v = [];
+            v.push(v);
+            v
+        };
+        pub fn main() { CYCLE }
+        "#,
+    );
+
+    let mut diagnostics = Diagnostics::new();
+    let result = prepare(&mut sources)
+        .with_diagnostics(&mut diagnostics)
+        .build();
+
+    assert!(result.is_err());
+    let has_max_depth = diagnostics.into_diagnostics().into_iter().any(|d| {
+        matches!(
+            d,
+            crate::diagnostics::Diagnostic::Fatal(fatal)
+                if matches!(
+                    fatal.kind(),
+                    crate::diagnostics::FatalDiagnosticKind::CompileError(e)
+                        if matches!(
+                            e.kind(),
+                            compile::ErrorKind::Vm(vm_err)
+                                if matches!(vm_err.error().kind(), VmErrorKind::MaxConstDepth { .. })
+                        )
+                )
+        )
+    });
+    assert!(has_max_depth);
+
+    // Tall-and-wide DAG whose scheduled work exceeds MAX_CONST_SIZE before
+    // any leaf is popped must fail immediately with MaxConstSize.
+    let mut sources = crate::tests::sources(
+        r#"
+        const WIDE = {
+            let wide = [];
+            let i = 0;
+            while i < 2000 {
+                wide.push(0);
+                i += 1;
+            }
+
+            let cur = wide;
+            let d = 0;
+            while d < 40 {
+                let next = [cur];
+                let j = 0;
+                while j < 1999 {
+                    next.push(0);
+                    j += 1;
+                }
+                cur = next;
+                d += 1;
+            }
+            cur
+        };
+        pub fn main() { WIDE }
+        "#,
+    );
+
+    let mut diagnostics = Diagnostics::new();
+    let result = prepare(&mut sources)
+        .with_diagnostics(&mut diagnostics)
+        .build();
+
+    assert!(result.is_err());
+    let has_max_size = diagnostics.into_diagnostics().into_iter().any(|d| {
+        matches!(
+            d,
+            crate::diagnostics::Diagnostic::Fatal(fatal)
+                if matches!(
+                    fatal.kind(),
+                    crate::diagnostics::FatalDiagnosticKind::CompileError(e)
+                        if matches!(
+                            e.kind(),
+                            compile::ErrorKind::Vm(vm_err)
+                                if matches!(vm_err.error().kind(), VmErrorKind::MaxConstSize { .. })
+                        )
+                )
+        )
+    });
+    assert!(has_max_size);
+}
+
+#[test]
 fn test_const_value_is_not_aliased_across_mutations() {
     let result: (Vec<i64>, i64, String, i64) = rune! {
         struct Boxed { value }

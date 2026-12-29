@@ -271,165 +271,219 @@ impl ConstValueBuf {
 
     /// Construct a constant value from a reference to a value.
     ///
-    /// The walk is bounded before it descends, which is what keeps a value
-    /// whose depth a script decided from costing a native frame per level.
+    /// The walk runs over an explicit heap stack, bounded by
+    /// [`MAX_CONST_DEPTH`] and [`MAX_CONST_SIZE`], so nesting depth never
+    /// consumes native stack frames.
     pub(crate) fn from_value_ref(value: &Value) -> Result<ConstValueBuf, RuntimeError> {
-        let mut builder = ConstBuilder::new();
-        from_value_ref_at(value, 0, &mut builder)?;
-        Ok(builder.build()?)
-    }
-}
-
-/// Append the constant `value` describes to `builder`, having already descended
-/// `depth` levels into the value the conversion started at.
-fn from_value_ref_at(
-    value: &Value,
-    depth: usize,
-    builder: &mut ConstBuilder,
-) -> Result<(), RuntimeError> {
-    if depth >= MAX_CONST_DEPTH {
-        return Err(RuntimeError::new(VmErrorKind::MaxConstDepth {
-            max: MAX_CONST_DEPTH,
-        }));
-    }
-
-    // Counted here rather than per container so that what is bounded is
-    // what is actually built, whatever shape it is in.
-    if builder.len() >= MAX_CONST_SIZE {
-        return Err(RuntimeError::new(VmErrorKind::MaxConstSize {
-            max: MAX_CONST_SIZE,
-        }));
-    }
-
-    let depth = depth + 1;
-
-    match value.as_ref() {
-        Repr::Inline(value) => {
-            builder.leaf(ConstNodeKind::Inline(*value))?;
+        enum Step {
+            Value { value: Value, depth: usize },
+            Close { at: usize },
         }
-        Repr::Dynamic(value) => {
-            // A script-defined struct, tuple struct or variant is stored as an
-            // instance of its type with its fields in declaration order, which is
-            // the order the value keeps them in. The names of the fields are not
-            // stored: they are the unit's, and are looked up in its type
-            // information wherever the constant is turned back into something.
-            let rtti = value.rtti();
-            let fields = value.borrow_ref()?;
 
-            let at = builder.open(ConstNodeKind::Instance {
-                hash: rtti.hash,
-                variant_hash: rtti.variant_hash,
-                fields: fields.len() as u32,
-            })?;
+        fn schedule(scheduled: &mut usize, count: usize) -> Result<(), RuntimeError> {
+            *scheduled = scheduled.saturating_add(count);
 
-            for value in fields.iter() {
-                from_value_ref_at(value, depth, builder)?;
-            }
-
-            builder.close(at);
-        }
-        Repr::Any(value) => match value.type_hash() {
-            alloc::String::HASH => {
-                let string = value.borrow_ref::<alloc::String>()?;
-                builder.leaf(ConstNodeKind::String(alloc::Box::try_from(
-                    string.as_str(),
-                )?))?;
-            }
-            Bytes::HASH => {
-                let bytes = value.borrow_ref::<Bytes>()?;
-                builder.leaf(ConstNodeKind::Bytes(alloc::Box::try_from(
-                    bytes.as_slice(),
-                )?))?;
-            }
-            OwnedTuple::HASH => {
-                let tuple = value.borrow_ref::<OwnedTuple>()?;
-
-                let at = builder.open(ConstNodeKind::Instance {
-                    hash: OwnedTuple::HASH,
-                    variant_hash: Hash::EMPTY,
-                    fields: tuple.len() as u32,
-                })?;
-
-                for value in tuple.iter() {
-                    from_value_ref_at(value, depth, builder)?;
-                }
-
-                builder.close(at);
-            }
-            Object::HASH => {
-                let object = value.borrow_ref::<Object>()?;
-
-                let mut keys = alloc::Vec::try_with_capacity(object.len())?;
-
-                for key in object.keys() {
-                    keys.try_push(alloc::Box::try_from(key.as_str())?)?;
-                }
-
-                // The keys are stored in the order they are read back in, so
-                // that nothing which walks a constant has to sort them again.
-                keys.sort();
-
-                let at = builder.open(ConstNodeKind::Object {
-                    keys: keys.try_clone()?.try_into_boxed_slice()?,
-                })?;
-
-                for key in keys.iter() {
-                    let Some(value) = object.get(key.as_ref()) else {
-                        return Err(RuntimeError::new(VmErrorKind::MalformedConstValue));
-                    };
-
-                    from_value_ref_at(value, depth, builder)?;
-                }
-
-                builder.close(at);
-            }
-            Option::<Value>::HASH => {
-                let option = value.borrow_ref::<Option<Value>>()?;
-
-                match &*option {
-                    Some(some) => {
-                        let at = builder.open(ConstNodeKind::Instance {
-                            hash: Option::<Value>::HASH,
-                            variant_hash: hash_in!(crate, ::std::option::Option::Some),
-                            fields: 1,
-                        })?;
-
-                        from_value_ref_at(some, depth, builder)?;
-                        builder.close(at);
-                    }
-                    None => {
-                        builder.leaf(ConstNodeKind::Instance {
-                            hash: Option::<Value>::HASH,
-                            variant_hash: hash_in!(crate, ::std::option::Option::None),
-                            fields: 0,
-                        })?;
-                    }
-                }
-            }
-            runtime::Vec::HASH => {
-                let vec = value.borrow_ref::<runtime::Vec>()?;
-
-                let at = builder.open(ConstNodeKind::Instance {
-                    hash: runtime::Vec::HASH,
-                    variant_hash: Hash::EMPTY,
-                    fields: vec.len() as u32,
-                })?;
-
-                for value in vec.iter() {
-                    from_value_ref_at(value, depth, builder)?;
-                }
-
-                builder.close(at);
-            }
-            _ => {
-                return Err(RuntimeError::from(VmErrorKind::ConstNotSupported {
-                    actual: value.type_info(),
+            if *scheduled > MAX_CONST_SIZE {
+                return Err(RuntimeError::new(VmErrorKind::MaxConstSize {
+                    max: MAX_CONST_SIZE,
                 }));
             }
-        },
-    }
 
-    Ok(())
+            Ok(())
+        }
+
+        let mut builder = ConstBuilder::new();
+        let mut stack = alloc::Vec::new();
+        // Counts the root plus every child queued onto `stack`, bounding both
+        // the output buffer and the work stack before container allocations.
+        let mut scheduled = 1usize;
+        stack.try_push(Step::Value {
+            value: value.clone(),
+            depth: 0,
+        })?;
+
+        while let Some(step) = stack.pop() {
+            match step {
+                Step::Close { at } => {
+                    builder.close(at);
+                }
+                Step::Value { value, depth } => {
+                    if depth >= MAX_CONST_DEPTH {
+                        return Err(RuntimeError::new(VmErrorKind::MaxConstDepth {
+                            max: MAX_CONST_DEPTH,
+                        }));
+                    }
+
+                    let next_depth = depth.saturating_add(1);
+
+                    match value.as_ref() {
+                        Repr::Inline(value) => {
+                            builder.leaf(ConstNodeKind::Inline(*value))?;
+                        }
+                        Repr::Dynamic(value) => {
+                            // A script-defined struct, tuple struct or variant
+                            // is stored as an instance of its type with its
+                            // fields in declaration order, which is the order
+                            // the value keeps them in. The names of the fields
+                            // are not stored: they are the unit's, and are
+                            // looked up in its type information wherever the
+                            // constant is turned back into something.
+                            let rtti = value.rtti();
+                            let fields = value.borrow_ref()?;
+                            schedule(&mut scheduled, fields.len())?;
+
+                            let at = builder.open(ConstNodeKind::Instance {
+                                hash: rtti.hash,
+                                variant_hash: rtti.variant_hash,
+                                fields: fields.len() as u32,
+                            })?;
+
+                            stack.try_reserve(fields.len().saturating_add(1))?;
+                            stack.try_push(Step::Close { at })?;
+
+                            for child in fields.iter().rev() {
+                                stack.try_push(Step::Value {
+                                    value: child.clone(),
+                                    depth: next_depth,
+                                })?;
+                            }
+                        }
+                        Repr::Any(value) => match value.type_hash() {
+                            alloc::String::HASH => {
+                                let string = value.borrow_ref::<alloc::String>()?;
+                                builder.leaf(ConstNodeKind::String(alloc::Box::try_from(
+                                    string.as_str(),
+                                )?))?;
+                            }
+                            Bytes::HASH => {
+                                let bytes = value.borrow_ref::<Bytes>()?;
+                                builder.leaf(ConstNodeKind::Bytes(alloc::Box::try_from(
+                                    bytes.as_slice(),
+                                )?))?;
+                            }
+                            OwnedTuple::HASH => {
+                                let tuple = value.borrow_ref::<OwnedTuple>()?;
+                                schedule(&mut scheduled, tuple.len())?;
+
+                                let at = builder.open(ConstNodeKind::Instance {
+                                    hash: OwnedTuple::HASH,
+                                    variant_hash: Hash::EMPTY,
+                                    fields: tuple.len() as u32,
+                                })?;
+
+                                stack.try_reserve(tuple.len().saturating_add(1))?;
+                                stack.try_push(Step::Close { at })?;
+
+                                for child in tuple.iter().rev() {
+                                    stack.try_push(Step::Value {
+                                        value: child.clone(),
+                                        depth: next_depth,
+                                    })?;
+                                }
+                            }
+                            Object::HASH => {
+                                let object = value.borrow_ref::<Object>()?;
+                                schedule(&mut scheduled, object.len())?;
+
+                                let mut keys = alloc::Vec::try_with_capacity(object.len())?;
+
+                                for key in object.keys() {
+                                    keys.try_push(alloc::Box::try_from(key.as_str())?)?;
+                                }
+
+                                // The keys are stored in the order they are
+                                // read back in, so that nothing which walks a
+                                // constant has to sort them again.
+                                keys.sort();
+
+                                let at = builder.open(ConstNodeKind::Object {
+                                    keys: keys.try_clone()?.try_into_boxed_slice()?,
+                                })?;
+
+                                stack.try_reserve(keys.len().saturating_add(1))?;
+                                stack.try_push(Step::Close { at })?;
+
+                                for key in keys.iter().rev() {
+                                    let Some(child) = object.get(key.as_ref()) else {
+                                        return Err(RuntimeError::new(
+                                            VmErrorKind::MalformedConstValue,
+                                        ));
+                                    };
+
+                                    stack.try_push(Step::Value {
+                                        value: child.clone(),
+                                        depth: next_depth,
+                                    })?;
+                                }
+                            }
+                            Option::<Value>::HASH => {
+                                let option = value.borrow_ref::<Option<Value>>()?;
+
+                                match &*option {
+                                    Some(some) => {
+                                        schedule(&mut scheduled, 1)?;
+
+                                        let at = builder.open(ConstNodeKind::Instance {
+                                            hash: Option::<Value>::HASH,
+                                            variant_hash: hash_in!(
+                                                crate,
+                                                ::std::option::Option::Some
+                                            ),
+                                            fields: 1,
+                                        })?;
+
+                                        stack.try_reserve(2)?;
+                                        stack.try_push(Step::Close { at })?;
+                                        stack.try_push(Step::Value {
+                                            value: some.clone(),
+                                            depth: next_depth,
+                                        })?;
+                                    }
+                                    None => {
+                                        builder.leaf(ConstNodeKind::Instance {
+                                            hash: Option::<Value>::HASH,
+                                            variant_hash: hash_in!(
+                                                crate,
+                                                ::std::option::Option::None
+                                            ),
+                                            fields: 0,
+                                        })?;
+                                    }
+                                }
+                            }
+                            runtime::Vec::HASH => {
+                                let vec = value.borrow_ref::<runtime::Vec>()?;
+                                schedule(&mut scheduled, vec.len())?;
+
+                                let at = builder.open(ConstNodeKind::Instance {
+                                    hash: runtime::Vec::HASH,
+                                    variant_hash: Hash::EMPTY,
+                                    fields: vec.len() as u32,
+                                })?;
+
+                                stack.try_reserve(vec.len().saturating_add(1))?;
+                                stack.try_push(Step::Close { at })?;
+
+                                for child in vec.iter().rev() {
+                                    stack.try_push(Step::Value {
+                                        value: child.clone(),
+                                        depth: next_depth,
+                                    })?;
+                                }
+                            }
+                            _ => {
+                                return Err(RuntimeError::from(VmErrorKind::ConstNotSupported {
+                                    actual: value.type_info(),
+                                }));
+                            }
+                        },
+                    }
+                }
+            }
+        }
+
+        Ok(builder.build()?)
+    }
 }
 
 impl ConstValue {
