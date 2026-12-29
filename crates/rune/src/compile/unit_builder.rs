@@ -4,7 +4,6 @@
 //! metadata like function locations.
 
 use core::fmt;
-use core::mem::take;
 
 use crate::alloc::fmt::TryWrite;
 use crate::alloc::prelude::*;
@@ -195,45 +194,38 @@ impl UnitBuilder {
         ))
     }
 
-    /// Move the content of the builder into a runtime unit, leaving it empty
-    /// until [`UnitBuilder::restore`] is called.
-    ///
-    /// Constant evaluation compiles each constant into an interior unit and has
-    /// to run it while the outer compilation is still in progress. The content
-    /// is moved rather than copied, since a copy per evaluation is quadratic in
-    /// the number of constants.
-    ///
-    /// Debug information is deliberately not included. The caller of a constant
-    /// evaluation already knows the span it is evaluating.
-    pub(crate) fn lend<S>(&mut self, storage: S) -> Unit<S> {
+    pub(crate) fn insert_const(
+        &mut self,
+        span: Span,
+        hash: Hash,
+        value: ConstValueBuf,
+    ) -> compile::Result<()> {
+        self.constants.try_insert(hash, value).with_span(span)?;
+        Ok(())
+    }
+
+    /// Omits debug info because the caller already holds the evaluation span.
+    pub(crate) fn into_const_unit<S>(self, storage: S) -> Unit<S> {
         Unit::new(
             storage,
-            take(&mut self.functions),
-            take(&mut self.static_strings),
-            take(&mut self.static_bytes),
-            take(&mut self.static_object_keys),
-            take(&mut self.drop_sets),
-            take(&mut self.rtti),
+            self.functions,
+            self.static_strings,
+            self.static_bytes,
+            self.static_object_keys,
+            self.drop_sets,
+            self.rtti,
             None,
-            take(&mut self.constants),
-            take(&mut self.globals),
-            take(&mut self.globals_rev),
+            self.constants,
+            self.globals,
+            self.globals_rev,
         )
     }
 
-    /// Take back the content moved out by [`UnitBuilder::lend`].
-    pub(crate) fn restore<S>(&mut self, unit: Unit<S>) -> S {
-        let logic = unit.into_logic();
-        self.functions = logic.functions;
-        self.static_strings = logic.static_strings;
-        self.static_bytes = logic.static_bytes;
-        self.static_object_keys = logic.static_object_keys;
-        self.drop_sets = logic.drop_sets;
-        self.rtti = logic.rtti;
-        self.constants = logic.constants;
-        self.globals = logic.globals;
-        self.globals_rev = logic.globals_rev;
-        logic.storage
+    /// Allocate an internal global slot without recording a hash or debug name.
+    pub(crate) fn alloc_global(&mut self, init: Option<ConstValueBuf>) -> alloc::Result<usize> {
+        let slot = self.globals.len();
+        self.globals.try_push(init)?;
+        Ok(slot)
     }
 
     /// Get the slot assigned to the static item with the given type hash,
@@ -425,7 +417,7 @@ impl UnitBuilder {
         span: &dyn Spanned,
         meta: &meta::Meta,
         pool: &Pool,
-        query: &mut QueryInner,
+        query: &QueryInner,
         debug_info: bool,
     ) -> compile::Result<()> {
         debug_assert_eq! {
@@ -515,9 +507,11 @@ impl UnitBuilder {
                     )
                     .with_span(span)?;
 
-                self.debug_mut()?
-                    .functions
-                    .try_insert(meta.hash, signature)?;
+                if debug_info {
+                    self.debug_mut()?
+                        .functions
+                        .try_insert(meta.hash, signature)?;
+                }
             }
             meta::Kind::Struct {
                 fields: meta::Fields::Empty,
@@ -565,9 +559,11 @@ impl UnitBuilder {
                     ));
                 }
 
-                self.debug_mut()?
-                    .functions
-                    .try_insert(meta.hash, signature)?;
+                if debug_info {
+                    self.debug_mut()?
+                        .functions
+                        .try_insert(meta.hash, signature)?;
+                }
             }
             meta::Kind::Struct {
                 fields: meta::Fields::Unnamed(args),
@@ -625,9 +621,11 @@ impl UnitBuilder {
                     )
                     .with_span(span)?;
 
-                self.debug_mut()?
-                    .functions
-                    .try_insert(meta.hash, signature)?;
+                if debug_info {
+                    self.debug_mut()?
+                        .functions
+                        .try_insert(meta.hash, signature)?;
+                }
             }
             meta::Kind::Struct {
                 fields: meta::Fields::Unnamed(args),
@@ -678,9 +676,11 @@ impl UnitBuilder {
                     ));
                 }
 
-                self.debug_mut()?
-                    .functions
-                    .try_insert(meta.hash, signature)?;
+                if debug_info {
+                    self.debug_mut()?
+                        .functions
+                        .try_insert(meta.hash, signature)?;
+                }
             }
             meta::Kind::Struct {
                 fields: meta::Fields::Named(ref named),
@@ -888,17 +888,26 @@ impl UnitBuilder {
 
         self.debug_mut()?.functions.try_insert(hash, signature)?;
         self.functions_rev.try_insert(offset, hash)?;
-        self.add_assembly(location, assembly, unit_storage, size)?;
+        self.add_assembly(location, assembly, unit_storage, size, true)?;
         Ok(())
     }
 
-    /// Declare a function which only exists inside of the unit it is being
-    /// assembled into, addressed by hash rather than by item.
-    ///
-    /// This is used by constant evaluation, which assembles the constants it
-    /// evaluates into an interior unit. Those functions are never looked up by
-    /// name and never outlive the evaluation, so they carry no debug signature
-    /// and no `INTO_TYPE_NAME` constant.
+    /// Encode an anonymous constant body into the unit and return its
+    /// instruction offset without registering it in the function table.
+    pub(crate) fn add_const_body(
+        &mut self,
+        location: Location,
+        assembly: Assembly,
+        unit_storage: &mut dyn UnitEncoder,
+        size: usize,
+    ) -> compile::Result<usize> {
+        let offset = unit_storage.offset();
+        self.add_assembly(location, assembly, unit_storage, size, false)?;
+        Ok(offset)
+    }
+
+    /// Declare a function which only exists inside of the unit built for
+    /// constant evaluation, addressed by hash rather than by item.
     pub(crate) fn new_const_function(
         &mut self,
         location: Location,
@@ -929,7 +938,7 @@ impl UnitBuilder {
             ));
         }
 
-        self.add_assembly(location, assembly, unit_storage, size)?;
+        self.add_assembly(location, assembly, unit_storage, size, false)?;
         Ok(())
     }
 
@@ -979,6 +988,7 @@ impl UnitBuilder {
         assembly: Assembly,
         storage: &mut dyn UnitEncoder,
         size: usize,
+        debug_info: bool,
     ) -> compile::Result<()> {
         self.label_count = assembly.label_count;
 
@@ -988,8 +998,10 @@ impl UnitBuilder {
 
         let base = storage.extend_offsets(assembly.labels.len())?;
 
-        self.required_functions
-            .try_extend(assembly.required_functions)?;
+        if debug_info {
+            self.required_functions
+                .try_extend(assembly.required_functions)?;
+        }
 
         for (offset, (_, labels)) in &assembly.labels {
             for label in labels {
@@ -1016,7 +1028,9 @@ impl UnitBuilder {
                     storage.mark_offset(index);
                 }
 
-                labels.try_push(label.to_debug_label())?;
+                if debug_info {
+                    labels.try_push(label.to_debug_label())?;
+                }
             }
 
             let build_label = |label: Label| {
@@ -1031,28 +1045,36 @@ impl UnitBuilder {
 
             match inst {
                 AssemblyInst::Jump { label } => {
-                    write!(comment, "label:{label}")?;
+                    if debug_info {
+                        write!(comment, "label:{label}")?;
+                    }
                     let jump = build_label(label)?;
                     storage
                         .encode(Inst::new(inst::Kind::Jump { jump }))
                         .with_span(span)?;
                 }
                 AssemblyInst::JumpIf { addr, label } => {
-                    write!(comment, "label:{label}")?;
+                    if debug_info {
+                        write!(comment, "label:{label}")?;
+                    }
                     let jump = build_label(label)?;
                     storage
                         .encode(Inst::new(inst::Kind::JumpIf { cond: addr, jump }))
                         .with_span(span)?;
                 }
                 AssemblyInst::JumpIfNot { addr, label } => {
-                    write!(comment, "label:{label}")?;
+                    if debug_info {
+                        write!(comment, "label:{label}")?;
+                    }
                     let jump = build_label(label)?;
                     storage
                         .encode(Inst::new(inst::Kind::JumpIfNot { cond: addr, jump }))
                         .with_span(span)?;
                 }
                 AssemblyInst::IterNext { addr, label, out } => {
-                    write!(comment, "label:{label}")?;
+                    if debug_info {
+                        write!(comment, "label:{label}")?;
+                    }
                     let jump = build_label(label)?;
                     storage
                         .encode(Inst::new(inst::Kind::IterNext { addr, jump, out }))
@@ -1068,15 +1090,23 @@ impl UnitBuilder {
                             args,
                             out,
                         } => {
-                            if let Some(UnitFn::Offset { offset, call, .. }) =
-                                self.functions.get(&hash)
+                            if let Some(UnitFn::Offset {
+                                offset,
+                                call,
+                                args: expected,
+                                ..
+                            }) = self.functions.get(&hash)
                             {
-                                inst::Kind::CallOffset {
-                                    offset: *offset,
-                                    call: *call,
-                                    addr,
-                                    args,
-                                    out,
+                                if args == *expected {
+                                    inst::Kind::CallOffset {
+                                        offset: *offset,
+                                        call: *call,
+                                        addr,
+                                        args,
+                                        out,
+                                    }
+                                } else {
+                                    inst
                                 }
                             } else {
                                 inst
@@ -1089,24 +1119,26 @@ impl UnitBuilder {
                 }
             }
 
-            if let Some(c) = assembly.comments.get(&pos) {
-                if !comment.is_empty() {
-                    comment.try_push_str("; ")?;
+            if debug_info {
+                if let Some(c) = assembly.comments.get(&pos) {
+                    if !comment.is_empty() {
+                        comment.try_push_str("; ")?;
+                    }
+
+                    comment.try_push_str(c)?;
                 }
 
-                comment.try_push_str(c)?;
+                let comment = if comment.is_empty() {
+                    None
+                } else {
+                    Some(comment.try_into()?)
+                };
+
+                self.debug_mut()?.instructions.try_insert(
+                    at,
+                    DebugInst::new(location.source_id, span, comment, labels),
+                )?;
             }
-
-            let comment = if comment.is_empty() {
-                None
-            } else {
-                Some(comment.try_into()?)
-            };
-
-            self.debug_mut()?.instructions.try_insert(
-                at,
-                DebugInst::new(location.source_id, span, comment, labels),
-            )?;
         }
 
         Ok(())

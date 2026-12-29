@@ -2,7 +2,7 @@ use core::fmt;
 
 use crate as rune;
 use crate::alloc::prelude::*;
-use crate::alloc::String;
+use crate::alloc::{self, String};
 use crate::hash;
 use crate::runtime::{ConstConstructImpl, ConstContext, ConstValue, ConstValueBuf};
 use crate::Hash;
@@ -42,6 +42,16 @@ impl RuntimeContext {
             construct,
             deprecations,
         }
+    }
+
+    /// Register an internal function handler on this runtime context.
+    pub(crate) fn insert_function(
+        &mut self,
+        hash: Hash,
+        handler: FunctionHandler,
+    ) -> alloc::Result<()> {
+        self.functions.try_insert(hash, handler)?;
+        Ok(())
     }
 
     /// Lookup the given native function handler in the context.

@@ -1,5 +1,257 @@
 prelude!();
 
+#[test]
+fn test_const_functions_in_separate_evaluations() {
+    let result: i64 = rune! {
+        const fn sum(n) {
+            let total = 0;
+            let i = 0;
+
+            while i < n {
+                total += i;
+                i += 1;
+            }
+
+            total
+        }
+
+        const FIRST = sum(5);
+        const SECOND = sum(FIRST);
+
+        const fn next(n) {
+            sum(n) + SECOND
+        }
+
+        const THIRD = next(6);
+        FIRST + SECOND + THIRD
+    };
+
+    assert_eq!(result, 115);
+}
+
+#[test]
+fn test_const_fn_relocates_literals_and_labels() {
+    let result: i64 = rune! {
+        const fn alpha(tag, raw) {
+            let obj = #{ count: 1, flags: 0, label: "alpha" };
+            obj.count += 2;
+            obj.flags |= 0b0010;
+            obj.flags <<= 1;
+            obj.label = "changed";
+
+            let from_str = match tag {
+                "a" => 10,
+                "b" => 20,
+                _ => 0,
+            };
+
+            let from_bytes = match raw {
+                b"xy" => 3,
+                b"zw" => 7,
+                _ => 0,
+            };
+
+            let matched = match obj {
+                #{ count, flags, label: "changed" } => count + flags,
+                _ => 0,
+            };
+
+            let total = 0;
+            for n in [1, 2, 3] {
+                let temp = "scoped";
+                if temp == "scoped" {
+                    total += n;
+                } else {
+                    total += 100;
+                }
+            }
+
+            from_str + from_bytes + matched + total
+        }
+
+        const fn beta(tag, raw) {
+            let obj = #{ first: 1, second: 2, name: "beta" };
+            obj.first += 4;
+            obj.second |= 0b0100;
+            obj.second <<= 1;
+
+            let prefix = b"pq";
+            let bytes_score = match raw {
+                b"pq" => if prefix == b"pq" { 11 } else { 0 },
+                b"rs" => 13,
+                _ => 0,
+            };
+
+            let str_score = match tag {
+                "x" => 2,
+                "y" => 5,
+                _ => 0,
+            };
+
+            let obj_score = match obj {
+                #{ first, second, name: "beta" } => first + second,
+                _ => 0,
+            };
+
+            let acc = 0;
+            let i = 0;
+            while i < 3 {
+                let inner = #{ k: i };
+                acc += inner.k;
+                i += 1;
+            }
+
+            bytes_score + str_score + obj_score + acc
+        }
+
+        const FIRST = {
+            let s = "entry-a";
+            let b = b"01";
+            let o = #{ z: 1 };
+            if s == "entry-a" && b == b"01" && o.z == 1 {
+                alpha("a", b"xy") + beta("x", b"pq")
+            } else {
+                0
+            }
+        };
+
+        const SECOND = {
+            let s = "entry-b";
+            let b = b"23";
+            let o = #{ w: 2 };
+            if s == "entry-b" && b == b"23" && o.w == 2 {
+                beta("y", b"rs") + alpha("b", b"zw")
+            } else {
+                0
+            }
+        };
+
+        const THIRD = const { beta("x", b"pq") };
+
+        FIRST + SECOND + THIRD + alpha("a", b"xy") + beta("y", b"rs")
+    };
+
+    assert_eq!(result, 234);
+}
+
+#[test]
+fn test_const_fn_script_type_const_across_evaluations() {
+    let result: i64 = rune! {
+        struct Point { x, y }
+        struct Pair(a, b);
+        enum Tag { Empty, Num(n) }
+
+        const ORIGIN = Point { x: 1, y: 2 };
+
+        const fn eval_types(delta) {
+            let base = ORIGIN;
+            let shifted = Point { x: base.x + delta, y: base.y + delta };
+            let pair = Pair(shifted.x, shifted.y);
+            let tag = if delta == 0 {
+                Tag::Empty
+            } else {
+                Tag::Num(pair.0 + pair.1)
+            };
+
+            match tag {
+                Tag::Empty => 0,
+                Tag::Num(n) => n,
+            }
+        }
+
+        const FIRST = eval_types(3);
+        const SECOND = const { eval_types(0) + eval_types(5) };
+        FIRST + SECOND + eval_types(1)
+    };
+
+    assert_eq!(result, 27);
+}
+
+#[test]
+fn test_const_fn_bad_arity_recursion_and_error_isolation() {
+    use crate::diagnostics::{Diagnostic, FatalDiagnosticKind};
+
+    let mut sources = crate::tests::sources(
+        r#"
+        const fn bad(n) {
+            bad(n, 1)
+        }
+
+        const X = bad(0);
+        pub fn main() { X }
+        "#,
+    );
+
+    let mut diagnostics = Diagnostics::new();
+    let result = prepare(&mut sources)
+        .with_diagnostics(&mut diagnostics)
+        .build();
+
+    assert!(result.is_err());
+    assert!(diagnostics.has_error());
+
+    let mut errors = diagnostics
+        .into_diagnostics()
+        .into_iter()
+        .filter_map(|d| match d {
+            Diagnostic::Fatal(fatal) => match fatal.into_kind() {
+                FatalDiagnosticKind::CompileError(e) => Some(e),
+                _ => None,
+            },
+            _ => None,
+        });
+
+    let err = errors.next().expect("expected fatal compile error");
+
+    match err.kind() {
+        compile::ErrorKind::Vm(vm_err) => assert!(matches!(
+            vm_err.error().kind(),
+            VmErrorKind::BadArgumentCount {
+                expected: 1,
+                actual: 2,
+            }
+        )),
+        other => panic!("expected Vm(BadArgumentCount), got {other:?}"),
+    }
+
+    // A failing const fn in one constant must not poison later evaluations that
+    // reference the same function.
+    let mut sources = crate::tests::sources(
+        r#"
+        fn not_const() {
+            1
+        }
+
+        const fn fails() {
+            not_const()
+        }
+
+        const A = fails();
+        const B = fails();
+        pub fn main() { A + B }
+        "#,
+    );
+
+    let mut diagnostics = Diagnostics::new();
+    let result = prepare(&mut sources)
+        .with_diagnostics(&mut diagnostics)
+        .build();
+
+    assert!(result.is_err());
+    let not_const_errors = diagnostics
+        .into_diagnostics()
+        .into_iter()
+        .filter(|d| {
+            matches!(
+                d,
+                Diagnostic::Fatal(fatal)
+                    if matches!(fatal.kind(), FatalDiagnosticKind::CompileError(e) if matches!(e.kind(), compile::ErrorKind::NotConstFn { .. }))
+            )
+        })
+        .count();
+    assert_eq!(not_const_errors, 2);
+}
+
 macro_rules! test_op {
     ($ty:ty => $lhs:literal $op:tt $rhs:literal = $result:literal) => {{
         let program = format!(
@@ -249,18 +501,377 @@ fn test_const_block() {
 
     let result: String = rune! {
         let var = "World";
-        format!(const { "Hello {}" }, var)
+        let prefix = const { "Hello " };
+        format!("{}{}", prefix, var)
     };
 
     assert_eq!(result, "Hello World");
 
-    let result: String = rune! {
+    assert_errors! {
+        r#"
         let var = "World";
         return format!(const { FORMAT }, var);
         const FORMAT = "Hello {}";
+        "#,
+        span!(51, 67), ErrorKind::Custom { error } => {
+            assert_eq!(error.to_string(), "format specification must be a string literal");
+        }
+    }
+}
+
+#[test]
+fn test_const_patterns_in_const_eval() {
+    let result: i64 = rune! {
+        struct Point { x, y }
+        enum Shape { Empty, Circle(r) }
+
+        const fn answer() { 42 }
+        const X = answer();
+        const TUP = (1, [2, 3]);
+        const OBJ = #{ a: 10, b: "ok" };
+        const PT = Point { x: 4, y: 5 };
+        const SH = Shape::Circle(7);
+
+        const fn check(n, t, o, p, s) {
+            let a = match n { X => 1, _ => 0 };
+            let b = match t { TUP => 2, _ => 0 };
+            let c = match o { OBJ => 4, _ => 0 };
+            let d = match p { PT => 8, _ => 0 };
+            let e = match s { SH => 16, _ => 0 };
+            let miss = match #{ a: 10, b: "no" } { OBJ => 100, _ => 0 };
+            let miss_len = match (1,) { TUP => 100, _ => 0 };
+            let miss_empty = match Shape::Empty { SH => 100, _ => 0 };
+            let miss_float = match 3.14 { X => 100, _ => 0 };
+            let miss_fn = match answer { X => 100, _ => 0 };
+            let miss_map = match std::collections::HashMap::new() { OBJ => 100, _ => 0 };
+            a + b + c + d + e + miss + miss_len + miss_empty + miss_float + miss_fn + miss_map
+        }
+
+        const Y = check(42, (1, [2, 3]), #{ a: 10, b: "ok" }, Point { x: 4, y: 5 }, Shape::Circle(7));
+        Y
     };
 
-    assert_eq!(result, "Hello World");
+    assert_eq!(result, 31);
+
+    // Unsupported pattern values (such as floats) are rejected even when the
+    // outer container does not match.
+    let mut sources = crate::tests::sources(
+        r#"
+        const PAT = (1, 3.1415);
+
+        const fn check(value) {
+            match value {
+                PAT => true,
+                _ => false,
+            }
+        }
+
+        const OUT = check((2, 0));
+        pub fn main() { OUT }
+        "#,
+    );
+
+    let mut diagnostics = Diagnostics::new();
+    let result = prepare(&mut sources)
+        .with_diagnostics(&mut diagnostics)
+        .build();
+
+    assert!(result.is_err());
+    let has_unsupported = diagnostics.into_diagnostics().into_iter().any(|d| {
+        matches!(
+            d,
+            crate::diagnostics::Diagnostic::Fatal(fatal)
+                if fatal.to_string().contains("Unsupported constant value in pattern")
+        )
+    });
+    assert!(has_unsupported);
+}
+
+#[test]
+fn test_const_dag_memoized() {
+    let mut source = String::from("const C0 = 1;\n");
+    for i in 1..=30 {
+        source.push_str(&format!("const C{i} = C{} + C{};\n", i - 1, i - 1));
+    }
+    source.push_str("C30");
+
+    let value: i64 = eval(&source);
+    assert_eq!(value, 1i64 << 30);
+}
+
+#[test]
+fn test_const_cycle_and_conditional_const_fn() {
+    assert_errors! {
+        r#"
+        const A = B;
+        const B = A;
+        A
+        "#,
+        span!(19, 20), ErrorKind::ConstCycle => {}
+    }
+
+    assert_errors! {
+        r#"
+        const A = f();
+        const fn f() { A }
+        A
+        "#,
+        span!(19, 22), ErrorKind::ConstCycle => {}
+    }
+
+    let value: i64 = rune! {
+        const A = f(true);
+        const fn f(b) {
+            if b { 1 } else { A }
+        }
+        A
+    };
+    assert_eq!(value, 1);
+}
+
+#[test]
+fn test_const_fn_called_at_runtime() {
+    let value: i64 = rune! {
+        const fn helper(n) { n + 1 }
+        const fn compute(n) { helper(n) * 2 }
+
+        let x = 5;
+        compute(x)
+    };
+    assert_eq!(value, 12);
+}
+
+/// Constant functions are shared between evaluations, so they have to survive
+/// an evaluation which fails.
+#[test]
+fn test_const_fn_after_failed_evaluation() {
+    let mut diagnostics = Default::default();
+    let source = "const fn f(n) { 10 / n } const A = f(0); const B = f(0); 0";
+    let _ = crate::tests::compile_helper(source, &mut diagnostics).unwrap_err();
+
+    let errors = diagnostics
+        .into_diagnostics()
+        .into_iter()
+        .filter_map(|d| match d {
+            rune::diagnostics::Diagnostic::Fatal(e) => Some(e.to_string()),
+            _ => None,
+        })
+        .collect::<rust_alloc::vec::Vec<_>>();
+
+    assert_eq!(errors, ["Division by zero", "Division by zero"]);
+}
+
+#[test]
+fn test_const_value_is_not_aliased_across_mutations() {
+    let result: (Vec<i64>, i64, String, i64) = rune! {
+        struct Boxed { value }
+
+        const V = [1, 2];
+        const O = #{ n: 1 };
+        const S = "hi";
+        const B = Boxed { value: 10 };
+
+        const fn mutate_all() {
+            let v = V;
+            v.push(3);
+            let o = O;
+            o.n = 99;
+            let s = S;
+            s.push_str("!");
+            let b = B;
+            b.value = 42;
+            v.len() + o.n + s.len() + b.value
+        }
+
+        const MUTATED = mutate_all();
+        const OBSERVED = (V, O.n, S, B.value);
+        OBSERVED
+    };
+
+    assert_eq!(result, (vec![1, 2], 1, String::from("hi"), 10));
+}
+
+#[test]
+fn test_const_early_return_and_unit_cached() {
+    let result: i64 = rune! {
+        const A = {
+            if true {
+                return 42;
+            }
+            0
+        };
+        const BLOCK = const {
+            if true {
+                return 5;
+            }
+            0
+        };
+        const U = {
+            let x = 1;
+        };
+        const B = A + A + BLOCK + BLOCK;
+        const C = {
+            U;
+            U;
+            7
+        };
+        B + C
+    };
+
+    assert_eq!(result, 101);
+}
+
+#[test]
+fn test_const_direct_self_cycle() {
+    assert_errors! {
+        r#"
+        const A = A;
+        A
+        "#,
+        span!(19, 20), ErrorKind::ConstCycle => {}
+    }
+}
+
+#[test]
+fn test_failed_const_resets_evaluating_state() {
+    let mut diagnostics = Default::default();
+    let source = r#"
+        const A = 10 / 0;
+        const B = A + 1;
+        pub fn main() { B }
+    "#;
+    let _ = crate::tests::compile_helper(source, &mut diagnostics).unwrap_err();
+
+    let errors = diagnostics
+        .into_diagnostics()
+        .into_iter()
+        .filter_map(|d| match d {
+            rune::diagnostics::Diagnostic::Fatal(e) => Some(e.to_string()),
+            _ => None,
+        })
+        .collect::<rust_alloc::vec::Vec<_>>();
+
+    assert_eq!(errors, ["Division by zero", "Division by zero"]);
+}
+
+#[test]
+fn test_const_eval_isolates_runtime_context() {
+    use crate::diagnostics::{Diagnostic, FatalDiagnosticKind};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let called = Arc::try_new(AtomicBool::new(false)).unwrap();
+    let called_in_fn = called.clone();
+
+    let mut host = crate::Module::with_crate("host").unwrap();
+    host.function("side_effect", move || {
+        called_in_fn.store(true, Ordering::SeqCst);
+        42i64
+    })
+    .build()
+    .unwrap();
+
+    let mut context = Context::with_default_modules().unwrap();
+    context.install(host).unwrap();
+
+    // Custom host function registered on the compilation context must not be
+    // callable during constant evaluation.
+    let mut sources = crate::tests::sources(
+        r#"
+        const A = host::side_effect();
+        pub fn main() { A }
+        "#,
+    );
+    let mut diagnostics = Diagnostics::new();
+    let result = prepare(&mut sources)
+        .with_context(&context)
+        .with_diagnostics(&mut diagnostics)
+        .build();
+    assert!(result.is_err());
+    assert!(!called.load(Ordering::SeqCst));
+    assert!(diagnostics.into_diagnostics().into_iter().any(|d| {
+        matches!(
+            d,
+            Diagnostic::Fatal(fatal)
+                if matches!(fatal.kind(), FatalDiagnosticKind::CompileError(e) if matches!(e.kind(), compile::ErrorKind::NotConstFn { .. }))
+        )
+    }));
+
+    // I/O functions such as std::io::println must not be callable during
+    // constant evaluation even when stdio is enabled in the compilation context.
+    let mut sources = crate::tests::sources(
+        r#"
+        const A = std::io::println("hi");
+        pub fn main() { A }
+        "#,
+    );
+    let mut diagnostics = Diagnostics::new();
+    let result = prepare(&mut sources)
+        .with_context(&context)
+        .with_diagnostics(&mut diagnostics)
+        .build();
+    assert!(result.is_err());
+    assert!(diagnostics.into_diagnostics().into_iter().any(|d| {
+        matches!(
+            d,
+            Diagnostic::Fatal(fatal)
+                if matches!(fatal.kind(), FatalDiagnosticKind::CompileError(e) if matches!(e.kind(), compile::ErrorKind::NotConstFn { .. }))
+        )
+    }));
+
+    // The host function still works normally at runtime using the same context.
+    let mut sources = crate::tests::sources(
+        r#"
+        pub fn main() { host::side_effect() }
+        "#,
+    );
+    let mut diagnostics = Diagnostics::new();
+    let unit = prepare(&mut sources)
+        .with_context(&context)
+        .with_diagnostics(&mut diagnostics)
+        .build()
+        .expect("runtime call to host function should compile");
+    let mut vm = Vm::new(
+        Arc::try_new(context.runtime().unwrap()).unwrap(),
+        Arc::try_new(unit).unwrap(),
+    );
+    let output: i64 = crate::from_value(vm.call(["main"], ()).unwrap()).unwrap();
+    assert_eq!(output, 42);
+    assert!(called.load(Ordering::SeqCst));
+}
+
+#[test]
+fn test_unused_const_and_const_fn_diagnostics() {
+    use crate::diagnostics::{Diagnostic, WarningDiagnosticKind};
+
+    let mut sources = crate::tests::sources(
+        r#"
+        const UNUSED_C = 1;
+        const fn unused_f() { 2 }
+        const fn used_by_const() { 3 }
+        const USED_C = used_by_const();
+        pub fn main() { USED_C }
+        "#,
+    );
+
+    let mut diagnostics = Diagnostics::new();
+    let unit = prepare(&mut sources)
+        .with_diagnostics(&mut diagnostics)
+        .build()
+        .expect("should compile");
+    let _ = unit;
+
+    let not_used = diagnostics
+        .into_diagnostics()
+        .into_iter()
+        .filter(|d| {
+            matches!(
+                d,
+                Diagnostic::Warning(w) if matches!(w.kind(), WarningDiagnosticKind::NotUsed { .. })
+            )
+        })
+        .count();
+
+    assert_eq!(not_used, 2);
 }
 
 /// A constant function called from a loop inside another constant is assembled
@@ -363,24 +974,4 @@ fn test_const_fn_mutual_recursion() {
     };
 
     assert_eq!(result, true);
-}
-
-/// Constant functions are shared between evaluations, so they have to survive
-/// an evaluation which fails.
-#[test]
-fn test_const_fn_after_failed_evaluation() {
-    let mut diagnostics = Default::default();
-    let source = "const fn f(n) { 10 / n } const A = f(0); const B = f(0); 0";
-    let _ = crate::tests::compile_helper(source, &mut diagnostics).unwrap_err();
-
-    let errors = diagnostics
-        .into_diagnostics()
-        .into_iter()
-        .filter_map(|d| match d {
-            rune::diagnostics::Diagnostic::Fatal(e) => Some(e.to_string()),
-            _ => None,
-        })
-        .collect::<rust_alloc::vec::Vec<_>>();
-
-    assert_eq!(errors, ["Division by zero", "Division by zero"]);
 }

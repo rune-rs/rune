@@ -422,8 +422,6 @@ enum ExprStep<'hir, 'a> {
     },
     /// Finish an async block, having lowered its body.
     AsyncBlock(Box<StepAsyncBlock<'a>>),
-    /// Finish a const block, having lowered its body.
-    ConstBlock { buf: StreamBuf<'a> },
     /// Finish a closure, having lowered its body.
     Closure(Box<StepClosure<'hir, 'a>>),
     /// Finish the base of a chain.
@@ -1192,20 +1190,6 @@ fn inner_start<'hir, 'a>(
             ))
         }
         ConstBlock(item) => {
-            if cx.const_eval {
-                let node = {
-                    let p = buf.stream();
-                    p.expect(K!['{'])?;
-                    p.expect(BlockBody)?
-                };
-
-                return Ok(ExprState::Child(
-                    ExprStep::ConstBlock { buf },
-                    node,
-                    Start::Body { label: None },
-                ));
-            }
-
             let kind = {
                 let p = buf.stream();
                 let item = cx.q.item_for("lowering const block", item).with_span(&*p)?;
@@ -1830,21 +1814,6 @@ fn expr_resume<'hir, 'a>(
                     do_move,
                     captures,
                 }))
-            };
-
-            buf.end()?;
-            Ok(ExprState::Kind(kind))
-        }
-        ExprStep::ConstBlock { mut buf } => {
-            let ExprState::Block(block) = value else {
-                return Err(Error::msg(buf.stream().span(), "Expected a block"));
-            };
-
-            let kind = {
-                let p = buf.stream();
-                p.expect(K!['}'])?;
-                alloc_with!(cx, p);
-                hir::ExprKind::Block(alloc!(block))
             };
 
             buf.end()?;
@@ -3354,11 +3323,7 @@ impl<'hir> ExprInner<'hir, '_> {
                             )?;
                         };
                     }
-                    meta::Kind::ConstFn => {
-                        return Ok(hir::Call::ConstFn {
-                            id: meta.item_meta.item,
-                        });
-                    }
+                    meta::Kind::ConstFn => {}
                     _ => {
                         return Err(Error::expected_meta(
                             self.span,
@@ -3518,10 +3483,6 @@ fn expr_const_block<'hir>(
     item: ItemId,
 ) -> Result<hir::ExprKind<'hir>> {
     alloc_with!(cx, p);
-
-    if cx.const_eval {
-        return Ok(hir::ExprKind::Block(alloc!(block(cx, None, p)?)));
-    }
 
     let item = cx.q.item_for("lowering const block", item).with_span(&*p)?;
     let meta = cx.lookup_meta(&*p, item.item, GenericsParameters::default())?;
@@ -5208,7 +5169,7 @@ fn expr_path_meta<'hir>(
                 fields: meta::Fields::Unnamed(..),
                 ..
             } => Ok(hir::ExprKind::Fn(meta.hash)),
-            meta::Kind::Function { .. } => Ok(hir::ExprKind::Fn(meta.hash)),
+            meta::Kind::Function { .. } | meta::Kind::ConstFn => Ok(hir::ExprKind::Fn(meta.hash)),
             meta::Kind::Const => Ok(hir::ExprKind::Const(meta.hash)),
             meta::Kind::Static => Ok(hir::ExprKind::Static(meta.hash)),
             meta::Kind::Struct { .. } | meta::Kind::Type { .. } | meta::Kind::Enum { .. } => {
@@ -5266,6 +5227,18 @@ fn pat_path<'hir>(
         if let Some(meta) = cx.try_lookup_meta(&*p, named.item, &parameters)? {
             match meta.kind {
                 meta::Kind::Const => {
+                    if cx.const_eval {
+                        if let Some(const_value) = cx.q.context.get_const_value(meta.hash) {
+                            let const_value = const_value.try_to_owned().with_span(&*p)?;
+                            return pat_const_value(cx, &const_value, &*p);
+                        }
+
+                        return Ok(hir::Pat {
+                            span: p.span(),
+                            kind: hir::PatKind::Const(meta.hash),
+                        });
+                    }
+
                     let Some(const_value) = cx.q.get_const_value(meta.hash) else {
                         return Err(Error::msg(
                             &*p,
@@ -5953,6 +5926,18 @@ fn pat_const_value<'hir>(
     const_value: &ConstValue,
     span: &dyn Spanned,
 ) -> Result<hir::Pat<'hir>> {
+    if !const_value.validate_pattern(&*cx.q.unit) {
+        return Err(Error::msg(span, "Unsupported constant value in pattern"));
+    }
+
+    pat_const_value_inner(cx, const_value, span)
+}
+
+fn pat_const_value_inner<'hir>(
+    cx: &mut Ctxt<'hir, '_, '_>,
+    const_value: &ConstValue,
+    span: &dyn Spanned,
+) -> Result<hir::Pat<'hir>> {
     alloc_with!(cx, span);
 
     let kind = 'kind: {
@@ -5981,7 +5966,7 @@ fn pat_const_value<'hir>(
                 let fields = const_value.fields();
 
                 let bindings = iter!(keys.iter().zip(fields), keys.len(), |(key, value)| {
-                    let pat = alloc!(pat_const_value(cx, value, span)?);
+                    let pat = alloc!(pat_const_value_inner(cx, value, span)?);
                     hir::Binding::Binding(span.span(), alloc_str!(key.as_ref()), pat)
                 });
 
@@ -6004,9 +5989,9 @@ fn pat_const_value<'hir>(
                 };
 
                 if !matches!(rtti.kind, RttiKind::Struct) {
-                    let items = iter!(fields.iter(), fields.len(), |value| pat_const_value(
-                        cx, value, span
-                    )?);
+                    let items = iter!(fields.iter(), fields.len(), |value| {
+                        pat_const_value_inner(cx, value, span)?
+                    });
 
                     break 'kind hir::PatKind::Sequence(alloc!(hir::PatSequence {
                         kind,
@@ -6040,7 +6025,7 @@ fn pat_const_value<'hir>(
                         return Err(Error::msg(span, "Unsupported constant value in pattern"));
                     };
 
-                    let pat = alloc!(pat_const_value(cx, value, span)?);
+                    let pat = alloc!(pat_const_value_inner(cx, value, span)?);
                     hir::Binding::Binding(span.span(), alloc_str!(name), pat)
                 });
 
@@ -6053,9 +6038,9 @@ fn pat_const_value<'hir>(
             } => {
                 let fields = const_value.fields();
 
-                let items = iter!(fields.iter(), fields.len(), |value| pat_const_value(
-                    cx, value, span
-                )?);
+                let items = iter!(fields.iter(), fields.len(), |value| {
+                    pat_const_value_inner(cx, value, span)?
+                });
 
                 break 'kind hir::PatKind::Sequence(alloc!(hir::PatSequence {
                     kind: hir::PatSequenceKind::Sequence {

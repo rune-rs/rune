@@ -32,12 +32,7 @@ pub(crate) enum Used {
     Used,
 }
 
-impl Used {
-    /// Test if this used indicates unuse.
-    pub(crate) fn is_unused(self) -> bool {
-        matches!(self, Self::Unused)
-    }
-}
+impl Used {}
 
 pub(crate) enum Named2Kind {
     /// A full path.
@@ -68,6 +63,7 @@ impl fmt::Display for Named2<'_> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum BuiltInMacro2 {
     File(ast::LitStr),
     Line(usize),
@@ -222,7 +218,7 @@ impl ExpandMacroBuiltin {
 }
 
 /// Whether the literal option is set.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, Copy)]
 pub(crate) enum BuiltInLiteral {
     Yes(Span),
     #[default]
@@ -266,20 +262,8 @@ pub(crate) enum DeferEntry {
     ExpandAttributeMacro(ExpandAttributeMacro),
 }
 
-/// A compiled constant function.
-pub(crate) struct ConstFn<'hir> {
-    /// The item of the const fn.
-    pub(crate) item_meta: ItemMeta,
-    /// HIR function associated with this constant function.
-    pub(crate) hir: hir::ItemFn<'hir>,
-    /// Expressions referred to by `hir`.
-    ///
-    /// The HIR refers to its children by identifier, so it is only meaningful
-    /// alongside the store they were lowered into.
-    pub(crate) exprs: hir::Exprs<'hir>,
-}
-
 /// The data of a macro call.
+#[derive(Clone)]
 pub(crate) enum ExpandedMacro {
     /// A built-in expanded macro.
     Builtin(BuiltInMacro2),

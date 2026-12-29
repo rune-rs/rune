@@ -13,7 +13,7 @@ use crate::macros::Storage;
 use crate::parse::Resolve;
 use crate::query::{Build, BuildEntry, Query, SecondaryBuild, Used};
 use crate::runtime::unit::UnitEncoder;
-use crate::shared::{Consts, Gen};
+use crate::shared::Gen;
 use crate::worker::{LoadFileKind, Task, Worker};
 use crate::{Diagnostics, SourceId, Sources, Statics};
 
@@ -35,7 +35,6 @@ pub(crate) fn compile(
     // Shared id generator.
     let gen = Gen::new();
     let const_arena = hir::Arena::new();
-    let mut consts = Consts::default();
     let mut storage = Storage::default();
     let mut inner = Default::default();
 
@@ -43,7 +42,6 @@ pub(crate) fn compile(
         unit,
         prelude,
         &const_arena,
-        &mut consts,
         &mut storage,
         sources,
         pool,
@@ -99,6 +97,12 @@ pub(crate) fn compile(
         return Ok(());
     }
 
+    crate::compile::const_eval::build(&mut worker.q)?;
+
+    if worker.q.diagnostics.has_error() {
+        return Ok(());
+    }
+
     loop {
         while let Some(entry) = worker.q.next_build_entry() {
             tracing::trace!(item = ?worker.q.pool.item(entry.item_meta.item), "next build entry");
@@ -117,6 +121,10 @@ pub(crate) fn compile(
         let mut errors = Vec::new();
 
         if worker.q.queue_unused_entries(&mut errors)? {
+            if worker.q.queue_unused_consts()? {
+                continue;
+            }
+
             break;
         }
 

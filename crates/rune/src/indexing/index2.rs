@@ -579,19 +579,8 @@ impl<'a> Processor<'a> {
             ))?;
         };
 
-        let call = validate_call(
-            mods.const_token.is_some(),
-            mods.async_token.is_some(),
-            &layer,
-        )?;
-
-        let Some(call) = call else {
-            idx.q.index_const_fn(
-                item_meta,
-                indexing::ConstFn::Node(node.node_at(idx.source_id, idx.tree.clone())),
-            )?;
-            return Ok(());
-        };
+        let is_const = mods.const_token.is_some();
+        let call = validate_call(is_const, mods.async_token.is_some(), &layer)?;
 
         if let (Some(span), Some(_nested_span)) = (attrs.test, nested_item) {
             idx.error(Error::new(
@@ -636,26 +625,37 @@ impl<'a> Processor<'a> {
             idx.error(Error::new(&node, ErrorKind::InstanceFunctionOutsideImpl))?;
         };
 
-        let entry = indexing::Entry {
-            item_meta,
-            indexed: Indexed::Function(indexing::Function {
-                ast: indexing::FunctionAst::Node(
-                    node.node_at(idx.source_id, idx.tree.clone()),
-                    name,
-                ),
-                call,
-                is_instance,
-                is_test,
-                is_bench,
-                impl_item: idx.item.impl_item,
-                args,
-            }),
+        let func = indexing::Function {
+            ast: indexing::FunctionAst::Node(node.node_at(idx.source_id, idx.tree.clone()), name),
+            call: call.unwrap_or(Call::Immediate),
+            is_instance,
+            is_test,
+            is_bench,
+            impl_item: idx.item.impl_item,
+            args,
         };
 
         let is_exported = is_instance
             || item_meta.is_public(idx.q.pool) && nested_item.is_none()
             || is_test
             || is_bench;
+
+        if is_const {
+            if is_exported {
+                idx.q.index_and_build(indexing::Entry {
+                    item_meta,
+                    indexed: Indexed::ConstFn(func),
+                })?;
+            } else {
+                idx.q.index_const_fn(item_meta, func)?;
+            }
+            return Ok(());
+        }
+
+        let entry = indexing::Entry {
+            item_meta,
+            indexed: Indexed::Function(func),
+        };
 
         if is_exported {
             idx.q.index_and_build(entry)?;

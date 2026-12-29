@@ -149,12 +149,6 @@ impl<S> Unit<S> {
         }
     }
 
-    /// Take the unit data.
-    #[inline]
-    pub(crate) fn into_logic(self) -> Logic<S> {
-        self.logic
-    }
-
     /// Access unit data.
     #[inline]
     pub fn logic(&self) -> &Logic<S> {

@@ -30,7 +30,6 @@ mod prelude;
 pub(crate) use self::prelude::Prelude;
 
 pub(crate) mod const_eval;
-pub(crate) use self::const_eval::ConstUnit;
 
 mod source_loader;
 #[cfg(feature = "std")]
