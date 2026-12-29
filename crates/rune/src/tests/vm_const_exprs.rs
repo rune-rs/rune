@@ -733,7 +733,7 @@ fn test_const_from_value_iterative_order_and_cycle() {
     });
     assert!(has_max_depth);
 
-    // Tall-and-wide DAG whose scheduled work exceeds MAX_CONST_SIZE before
+    // Tall-and-wide DAG whose scheduled work exceeds Options::DEFAULT.max_const_size before
     // any leaf is popped must fail immediately with MaxConstSize.
     let mut sources = crate::tests::sources(
         r#"

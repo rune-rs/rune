@@ -320,6 +320,118 @@ fn const_depth_is_configurable() {
     build(&source, &options()).expect("Source should compile under the default");
 }
 
+#[test]
+fn const_size_is_configurable() {
+    let source = r#"
+        const A = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        A
+    "#;
+
+    let mut lowered = options();
+    lowered.parse_option("max-const-size=5").unwrap();
+    let error = build(source, &lowered).expect_err("Should exceed max-const-size");
+    assert!(
+        matches!(
+            error,
+            ErrorKind::Vm(ref vm_err)
+                if matches!(vm_err.error().kind(), crate::runtime::VmErrorKind::MaxConstSize { max: 5 })
+        ),
+        "{error:?}"
+    );
+
+    let mut raised = options();
+    raised.max_const_size(1 << 17);
+    let large = r#"
+        const fn grow(n) {
+            if n == 0 { [1] } else { let v = grow(n - 1); [v, v] }
+        }
+        const A = grow(15);
+        A
+    "#;
+    let error = build(large, &options()).expect_err("Should exceed default max-const-size");
+    assert!(
+        error.to_string().contains("too large to be a constant"),
+        "{error:?}"
+    );
+    raised.const_budget(10_000_000);
+    build(large, &raised).expect("Should compile with raised max-const-size");
+}
+
+#[test]
+fn const_depth_eval_and_raise_are_configurable() {
+    let dynamic_nested = r#"
+        const A = {
+            let v = 1;
+            let i = 0;
+            while i < 20 {
+                v = (v,);
+                i += 1;
+            }
+            v
+        };
+        A
+    "#;
+
+    let mut lowered = options();
+    lowered.max_const_depth(12);
+    let error = build(dynamic_nested, &lowered).expect_err("Should exceed lowered max-const-depth");
+    assert!(
+        matches!(
+            error,
+            ErrorKind::Vm(ref vm_err)
+                if matches!(vm_err.error().kind(), crate::runtime::VmErrorKind::MaxConstDepth { max: 12 })
+        ),
+        "{error:?}"
+    );
+
+    let deep = format!("const A = {}1{}; A", "(".repeat(140), ")".repeat(140));
+    let mut raised = options();
+    raised.max_const_depth(300);
+    build(&deep, &options()).expect_err("Should exceed default max-const-depth");
+    build(&deep, &raised).expect("Should compile with raised max-const-depth");
+}
+
+#[test]
+fn generics_depth_and_item_recursion_are_configurable() {
+    let source = format!(
+        "fn c() {{}} let a = c{}{};",
+        "::<c".repeat(10),
+        " >".repeat(10)
+    );
+
+    let mut lowered = options();
+    lowered.max_generics_depth(4);
+    let error = build(&source, &lowered).expect_err("Should exceed max-generics-depth");
+    assert!(
+        matches!(error, ErrorKind::MaxGenericsDepth { max: 4 }),
+        "{error:?}"
+    );
+
+    let mut raised = options();
+    raised.parse_option("max-generics-depth=64").unwrap();
+    let deep_generics = format!(
+        "fn c() {{}} let a = c{}{};",
+        "::<c".repeat(40),
+        " >".repeat(40)
+    );
+    let error = build(&deep_generics, &options()).expect_err("Should exceed default limit");
+    assert!(
+        matches!(error, ErrorKind::MaxGenericsDepth { max: 32 }),
+        "{error:?}"
+    );
+    let error = build(&deep_generics, &raised).expect_err("Should reach resolution");
+    assert!(
+        matches!(error, ErrorKind::MissingItemParameters { .. }),
+        "{error:?}"
+    );
+
+    let mut opts = options();
+    opts.parse_option("max-item-recursion=16").unwrap();
+    assert_eq!(opts.max_item_recursion, 16);
+    opts.max_item_recursion(24);
+    assert_eq!(opts.max_item_recursion, 24);
+}
+
 /// Imports are followed by recursing, since an import may point at another
 /// import, so how many may be traversed is bounded by `max-import-depth`.
 #[test]

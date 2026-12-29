@@ -11,6 +11,7 @@ use core::cmp::Ordering;
 
 use crate::alloc;
 use crate::alloc::prelude::*;
+use crate::compile::Options;
 use crate::runtime;
 use crate::{declare_dyn_trait, hash_in, Hash, TypeHash};
 
@@ -21,31 +22,6 @@ use super::{
     RuntimeError, ToValue, Tuple, Type, Value, VmErrorKind, VmIntegerRepr,
 };
 
-/// How deeply a [`ConstValue`] is allowed to nest.
-///
-/// A constant is stored as one array rather than as a tree, so nesting no
-/// longer costs a native frame to build or to take apart. What it still costs
-/// is everything which has to *understand* the nesting - lowering a constant
-/// into instructions, turning one into a pattern - so how deep one may be is
-/// still bounded, and the bound is checked once, where the array is built or
-/// read back.
-///
-/// This is the ceiling the `max-const-depth` option is measured against. The
-/// option can lower the effective bound but not raise it past this.
-pub(crate) const MAX_CONST_DEPTH: usize = 128;
-
-/// How many values a [`ConstValue`] is allowed to be made of.
-///
-/// The value a constant is converted from shares what it is made of - a value
-/// used twice is one allocation pointed at twice - while a `ConstValue` is a
-/// tree which owns each of its parts outright. So converting one expands a graph
-/// into a tree, and a constant function which does nothing more suspicious than
-/// `let v = f(n - 1); [v, v]` produces a value which is linear to evaluate and
-/// exponential to convert. Depth does not catch it: that shape is only `n` deep.
-///
-/// Nothing else bounds it. `const-budget` bounds the instructions evaluation is
-/// allowed to run, and the doubling above needs a handful per level.
-pub(crate) const MAX_CONST_SIZE: usize = 1 << 16;
 /// Derive for the [`ToConstValue`] trait.
 ///
 /// This is principally used for associated constants in native modules, since
@@ -269,23 +245,42 @@ impl ConstValueBuf {
         Ok(builder.build()?)
     }
 
-    /// Construct a constant value from a reference to a value.
+    /// Construct a constant value from a reference to a value using the
+    /// default limits.
     ///
     /// The walk runs over an explicit heap stack, bounded by
-    /// [`MAX_CONST_DEPTH`] and [`MAX_CONST_SIZE`], so nesting depth never
-    /// consumes native stack frames.
+    /// `Options::DEFAULT.max_const_depth` and `Options::DEFAULT.max_const_size`,
+    /// so nesting depth never consumes native stack frames.
     pub(crate) fn from_value_ref(value: &Value) -> Result<ConstValueBuf, RuntimeError> {
+        Self::from_value_ref_with(
+            value,
+            Options::DEFAULT.max_const_depth,
+            Options::DEFAULT.max_const_size,
+        )
+    }
+
+    /// Construct a constant value from a reference to a value using the
+    /// given limits.
+    pub(crate) fn from_value_ref_with(
+        value: &Value,
+        max_depth: usize,
+        max_size: usize,
+    ) -> Result<ConstValueBuf, RuntimeError> {
         enum Step {
             Value { value: Value, depth: usize },
             Close { at: usize },
         }
 
-        fn schedule(scheduled: &mut usize, count: usize) -> Result<(), RuntimeError> {
+        fn schedule(
+            scheduled: &mut usize,
+            count: usize,
+            max_size: usize,
+        ) -> Result<(), RuntimeError> {
             *scheduled = scheduled.saturating_add(count);
 
-            if *scheduled > MAX_CONST_SIZE {
+            if *scheduled > max_size {
                 return Err(RuntimeError::new(VmErrorKind::MaxConstSize {
-                    max: MAX_CONST_SIZE,
+                    max: max_size,
                 }));
             }
 
@@ -308,9 +303,9 @@ impl ConstValueBuf {
                     builder.close(at);
                 }
                 Step::Value { value, depth } => {
-                    if depth >= MAX_CONST_DEPTH {
+                    if depth >= max_depth {
                         return Err(RuntimeError::new(VmErrorKind::MaxConstDepth {
-                            max: MAX_CONST_DEPTH,
+                            max: max_depth,
                         }));
                     }
 
@@ -330,7 +325,7 @@ impl ConstValueBuf {
                             // constant is turned back into something.
                             let rtti = value.rtti();
                             let fields = value.borrow_ref()?;
-                            schedule(&mut scheduled, fields.len())?;
+                            schedule(&mut scheduled, fields.len(), max_size)?;
 
                             let at = builder.open(ConstNodeKind::Instance {
                                 hash: rtti.hash,
@@ -363,7 +358,7 @@ impl ConstValueBuf {
                             }
                             OwnedTuple::HASH => {
                                 let tuple = value.borrow_ref::<OwnedTuple>()?;
-                                schedule(&mut scheduled, tuple.len())?;
+                                schedule(&mut scheduled, tuple.len(), max_size)?;
 
                                 let at = builder.open(ConstNodeKind::Instance {
                                     hash: OwnedTuple::HASH,
@@ -383,7 +378,7 @@ impl ConstValueBuf {
                             }
                             Object::HASH => {
                                 let object = value.borrow_ref::<Object>()?;
-                                schedule(&mut scheduled, object.len())?;
+                                schedule(&mut scheduled, object.len(), max_size)?;
 
                                 let mut keys = alloc::Vec::try_with_capacity(object.len())?;
 
@@ -421,7 +416,7 @@ impl ConstValueBuf {
 
                                 match &*option {
                                     Some(some) => {
-                                        schedule(&mut scheduled, 1)?;
+                                        schedule(&mut scheduled, 1, max_size)?;
 
                                         let at = builder.open(ConstNodeKind::Instance {
                                             hash: Option::<Value>::HASH,
@@ -453,7 +448,7 @@ impl ConstValueBuf {
                             }
                             runtime::Vec::HASH => {
                                 let vec = value.borrow_ref::<runtime::Vec>()?;
-                                schedule(&mut scheduled, vec.len())?;
+                                schedule(&mut scheduled, vec.len(), max_size)?;
 
                                 let at = builder.open(ConstNodeKind::Instance {
                                     hash: runtime::Vec::HASH,
@@ -482,7 +477,7 @@ impl ConstValueBuf {
             }
         }
 
-        Ok(builder.build()?)
+        Ok(builder.build_with(max_depth, max_size)?)
     }
 }
 

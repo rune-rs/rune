@@ -945,10 +945,12 @@ fn pat_one<'a, 'hir>(
             }
         },
         hir::PatKind::Const(hash) => {
-            let mut linear = cx.scopes.linear(span, 2)?;
+            let mut linear = cx.scopes.linear(span, 4)?;
             let mut it = linear.iter_mut();
 
-            let (Some(actual_needs), Some(expected_needs)) = (it.next(), it.next()) else {
+            let (Some(actual_needs), Some(expected_needs), Some(depth_needs), Some(size_needs)) =
+                (it.next(), it.next(), it.next(), it.next())
+            else {
                 return Err(compile::Error::msg(
                     span,
                     "failed to allocate linear slots for const pattern",
@@ -971,12 +973,33 @@ fn pat_one<'a, 'hir>(
                 span,
             )?;
 
+            let max_const_depth = cx.options.max_depth.min(cx.options.max_const_depth);
+            let max_const_size = cx.options.max_const_size;
+
+            let depth_out = depth_needs.alloc_output()?;
+            cx.asm.push(
+                inst::Kind::Store {
+                    value: InstValue::Unsigned(u64::try_from(max_const_depth).unwrap_or(u64::MAX)),
+                    out: depth_out,
+                },
+                span,
+            )?;
+
+            let size_out = size_needs.alloc_output()?;
+            cx.asm.push(
+                inst::Kind::Store {
+                    value: InstValue::Unsigned(u64::try_from(max_const_size).unwrap_or(u64::MAX)),
+                    out: size_out,
+                },
+                span,
+            )?;
+
             let cond = cx.scopes.alloc(span)?;
             cx.asm.push(
                 inst::Kind::Call {
                     hash: const_eval::MATCH_CONST_HASH,
                     addr: linear.addr(),
-                    args: 2,
+                    args: 4,
                     out: cond.output(),
                 },
                 span,

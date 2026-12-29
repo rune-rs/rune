@@ -68,7 +68,7 @@ impl Indexer<'_, '_> {
     /// Every level of lexical nesting pushes a component, and allocating an
     /// item hashes and stores its whole path, so nesting `n` deep costs
     /// `O(n^2)` in both time and memory. Nothing else bounds this -
-    /// `MAX_ITEM_RECURSION` in `query` bounds how deeply items *depend* on each
+    /// `max-item-recursion` in `query` bounds how deeply items *depend* on each
     /// other, not how deeply the source nested.
     pub(super) fn check_item_depth(&self, span: &dyn Spanned) -> compile::Result<()> {
         let max = self.q.options.max_item_depth;

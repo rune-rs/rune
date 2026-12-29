@@ -257,6 +257,8 @@ pub(crate) fn build(q: &mut Query<'_, '_>) -> alloc::Result<()> {
     };
     let globals = Globals::new(unit.clone())?;
     let budget = q.options.const_budget;
+    let max_const_depth = q.options.max_depth.min(q.options.max_const_depth);
+    let max_const_size = q.options.max_const_size;
 
     for (item_meta, kind) in eval_entries {
         let hash = q.pool.item_type_hash(item_meta.item);
@@ -318,7 +320,13 @@ pub(crate) fn build(q: &mut Query<'_, '_>) -> alloc::Result<()> {
                     }
                 };
 
-                let const_value = match crate::from_value::<ConstValueBuf>(value).with_span(span) {
+                let const_value = match ConstValueBuf::from_value_ref_with(
+                    &value,
+                    max_const_depth,
+                    max_const_size,
+                )
+                .with_span(span)
+                {
                     Ok(value) => value,
                     Err(error) => {
                         q.diagnostics
@@ -516,8 +524,18 @@ fn assemble_body<'hir>(
 
     if let Some((state_slot, value_slot)) = slots {
         let body_offset = unit.add_const_body(location, asm, storage, size)?;
-        let wrapper = build_const_wrapper(unit, location, state_slot, value_slot, body_offset)?;
-        unit.new_const_function(location, hash, 0, wrapper, storage, 2)
+        let max_const_depth = options.max_depth.min(options.max_const_depth);
+        let max_const_size = options.max_const_size;
+        let wrapper = build_const_wrapper(
+            unit,
+            location,
+            state_slot,
+            value_slot,
+            body_offset,
+            max_const_depth,
+            max_const_size,
+        )?;
+        unit.new_const_function(location, hash, 0, wrapper, storage, 3)
     } else {
         unit.new_const_function(location, hash, args, asm, storage, size)
     }
@@ -535,11 +553,14 @@ fn build_const_wrapper(
     state_slot: usize,
     value_slot: usize,
     body_offset: usize,
+    max_const_depth: usize,
+    max_const_size: usize,
 ) -> compile::Result<compile::Assembly> {
     let span = &location.span;
     let mut asm = unit.new_assembly(location);
     let r0 = Address::new(0);
     let r1 = Address::new(1);
+    let r2 = Address::new(2);
 
     let l_eval = asm.new_label("const_eval");
     let l_cached = asm.new_label("const_cached");
@@ -608,10 +629,24 @@ fn build_const_wrapper(
         span,
     )?;
     asm.push(
+        inst::Kind::Store {
+            value: InstValue::Unsigned(u64::try_from(max_const_depth).unwrap_or(u64::MAX)),
+            out: r1.output(),
+        },
+        span,
+    )?;
+    asm.push(
+        inst::Kind::Store {
+            value: InstValue::Unsigned(u64::try_from(max_const_size).unwrap_or(u64::MAX)),
+            out: r2.output(),
+        },
+        span,
+    )?;
+    asm.push(
         inst::Kind::Call {
             hash: CONST_FREEZE_HASH,
             addr: r0,
-            args: 1,
+            args: 3,
             out: r0.output(),
         },
         span,
@@ -663,20 +698,32 @@ fn build_const_wrapper(
     Ok(asm)
 }
 
+fn parse_limit(value: &Value) -> Result<usize, VmError> {
+    match value.as_ref() {
+        Repr::Inline(Inline::Unsigned(n)) => Ok(usize::try_from(*n).unwrap_or(usize::MAX)),
+        _ => Err(VmError::new(VmErrorKind::ExpectedType {
+            expected: Inline::Unsigned(0).type_info(),
+            actual: value.type_info(),
+        })),
+    }
+}
+
 fn handle_const_freeze(
     memory: &mut dyn Memory,
     addr: Address,
     args: usize,
     out: Output,
 ) -> Result<(), VmError> {
-    let [value] = memory.slice_at(addr, args)? else {
+    let [value, max_depth, max_size] = memory.slice_at(addr, args)? else {
         return Err(VmError::new(VmErrorKind::BadArgumentCount {
             actual: args,
-            expected: 1,
+            expected: 3,
         }));
     };
 
-    let const_value = ConstValueBuf::from_value_ref(value)?;
+    let max_depth = parse_limit(max_depth)?;
+    let max_size = parse_limit(max_size)?;
+    let const_value = ConstValueBuf::from_value_ref_with(value, max_depth, max_size)?;
     memory.store(out, Value::new(FrozenConst { value: const_value })?)?;
     Ok(())
 }
@@ -708,19 +755,21 @@ fn handle_match_const(
     args: usize,
     out: Output,
 ) -> Result<(), VmError> {
-    let [actual, expected] = memory.slice_at(addr, args)? else {
+    let [actual, expected, max_depth, max_size] = memory.slice_at(addr, args)? else {
         return Err(VmError::new(VmErrorKind::BadArgumentCount {
             actual: args,
-            expected: 2,
+            expected: 4,
         }));
     };
 
-    let expected = ConstValueBuf::from_value_ref(expected)?;
+    let max_depth = parse_limit(max_depth)?;
+    let max_size = parse_limit(max_size)?;
+    let expected = ConstValueBuf::from_value_ref_with(expected, max_depth, max_size)?;
     if !expected.validate_pattern_in_env()? {
         return Err(VmError::new(VmErrorKind::UnsupportedConstPattern));
     }
 
-    let matched = match ConstValueBuf::from_value_ref(actual) {
+    let matched = match ConstValueBuf::from_value_ref_with(actual, max_depth, max_size) {
         Ok(actual) => expected.pattern_eq(&actual),
         Err(error) => match error.into_vm_error_kind() {
             VmErrorKind::ConstNotSupported { .. }
