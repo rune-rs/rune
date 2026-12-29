@@ -9,13 +9,6 @@ use crate::hir;
 use crate::query::{GenericsParameters, Query, SecondaryBuildEntry};
 use crate::SourceId;
 
-/// How deeply generic arguments are allowed to nest.
-///
-/// Lowering them recurses, and a few hundred levels was enough to exhaust the
-/// stack a test runs on when this was measured, so the bound is well under that
-/// while staying far past anything a path is written with.
-const MAX_GENERICS_DEPTH: usize = 32;
-
 #[derive(Default, Clone, Copy)]
 pub(super) enum Needs {
     #[default]
@@ -145,14 +138,14 @@ impl<'hir, 'a, 'arena> Ctxt<'hir, 'a, 'arena> {
 
     /// Enter a level of generic arguments, bounding how deeply they nest.
     ///
-    /// The arguments of a path are lowered from a stream of their own rather
-    /// than from the tree being walked, so they cannot be parked in the driver's
-    /// frames and are lowered by recursing. The bound therefore has to stay well
-    /// under what the native stack can take rather than merely being an explicit
-    /// limit, which is what [`MAX_GENERICS_DEPTH`] is, and `max-depth` can lower
-    /// it but not raise it.
+    /// Lowering generic arguments recurses, so nesting is bounded by
+    /// `max-generics-depth` (and can be lowered further by `max-depth`).
     pub(super) fn enter_generics(&mut self, span: &dyn Spanned) -> Result<()> {
-        let max = self.q.options.max_depth.min(MAX_GENERICS_DEPTH);
+        let max = self
+            .q
+            .options
+            .max_depth
+            .min(self.q.options.max_generics_depth);
 
         if self.generics_depth >= max {
             return Err(Error::new(span, ErrorKind::MaxGenericsDepth { max }));
@@ -169,26 +162,13 @@ impl<'hir, 'a, 'arena> Ctxt<'hir, 'a, 'arena> {
 
     /// Bound how deeply a constant expression is allowed to nest.
     ///
-    /// A constant is evaluated into a [`ConstValue`], which is a recursive
-    /// structure - it is built, walked and dropped by recursing over it - so
-    /// how deeply a constant nests has to be bounded by something smaller than
-    /// the native stack, no matter how much nesting the rest of the compiler
-    /// accepts. That bound is the `max-const-depth` option, which `max-depth`
-    /// can lower but not raise, since raising it would trade a diagnostic for a
-    /// stack overflow.
-    ///
-    /// [`ConstValue`]: crate::runtime::ConstValue
+    /// Bounded by `max-const-depth` (and lowered further by `max-depth`).
     pub(super) fn const_nesting(&self, span: &dyn Spanned, depth: usize) -> Result<()> {
         if !self.const_eval {
             return Ok(());
         }
 
-        let max = self
-            .q
-            .options
-            .max_depth
-            .min(self.q.options.max_const_depth)
-            .min(crate::runtime::MAX_CONST_DEPTH);
+        let max = self.q.options.max_depth.min(self.q.options.max_const_depth);
 
         if depth >= max {
             return Err(Error::new(span, ErrorKind::MaxConstDepth { max }));

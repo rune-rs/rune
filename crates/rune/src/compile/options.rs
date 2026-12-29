@@ -176,12 +176,14 @@ pub struct Options {
     pub(crate) max_ast_depth: usize,
     /// Maximum nesting of a constant.
     ///
-    /// A constant is evaluated into a `ConstValue`, which is a recursive
-    /// structure - it is built, walked and dropped by recursing over it - so how
-    /// deeply a constant nests is bounded separately from everything else.
-    /// [`Options::max_depth`] can lower this bound but not raise it, since
-    /// raising it would trade a diagnostic for a stack overflow.
+    /// Bounds both constant lowering and conversion into a `ConstValue`.
+    /// [`Options::max_depth`] can lower this bound.
     pub(crate) max_const_depth: usize,
+    /// Maximum number of nodes a constant value may contain.
+    ///
+    /// Bounds conversion into a `ConstValue` (and its explicit work stack) so
+    /// exponentially shared graphs cannot expand without bound.
+    pub(crate) max_const_size: usize,
     /// Maximum number of components an item path may have.
     ///
     /// Every level of lexical nesting - a block, a closure, a nested item -
@@ -190,6 +192,15 @@ pub struct Options {
     /// costs `O(n^2)` in both time and memory even though nothing about it is
     /// otherwise unusual. Bounding the path bounds that.
     pub(crate) max_item_depth: usize,
+    /// Maximum number of items built recursively while resolving item
+    /// dependencies.
+    ///
+    /// [`Options::max_depth`] can lower this bound.
+    pub(crate) max_item_recursion: usize,
+    /// Maximum depth generic arguments are allowed to nest.
+    ///
+    /// [`Options::max_depth`] can lower this bound.
+    pub(crate) max_generics_depth: usize,
     /// Maximum number of imports which may be traversed while resolving a path.
     ///
     /// Imports are followed by recursing, since an import may point at another
@@ -221,7 +232,10 @@ impl Options {
         max_depth: 65536,
         max_ast_depth: 64,
         max_const_depth: 128,
+        max_const_size: 1 << 16,
         max_item_depth: 128,
+        max_item_recursion: 8,
+        max_generics_depth: 32,
         max_import_depth: 128,
         const_budget: 1_000_000,
         fmt: FmtOptions::DEFAULT,
@@ -415,19 +429,45 @@ impl Options {
                 options: "<number>",
             },
             OptionMeta {
+                key: "max-item-recursion",
+                unstable: true,
+                doc: &docstring! {
+                    /// Maximum depth of recursive item builds while
+                    /// resolving dependencies. `max-depth` can lower
+                    /// this bound.
+                },
+                default: "8",
+                options: "<number>",
+            },
+            OptionMeta {
+                key: "max-generics-depth",
+                unstable: true,
+                doc: &docstring! {
+                    /// Maximum nesting depth of generic arguments.
+                    /// `max-depth` can lower this bound.
+                },
+                default: "32",
+                options: "<number>",
+            },
+            OptionMeta {
                 key: "max-const-depth",
                 unstable: true,
                 doc: &docstring! {
-                    /// Maximum nesting of a constant.
-                    ///
-                    /// A constant is evaluated into a value which is
-                    /// built, walked and dropped by recursing over it,
-                    /// so how deeply one nests is bounded separately
-                    /// from everything else. `max-depth` can lower this
-                    /// bound but not raise it, since raising it would
-                    /// trade a diagnostic for a stack overflow.
+                    /// Maximum nesting of a constant during lowering
+                    /// and conversion into a `ConstValue`. `max-depth`
+                    /// can lower this bound.
                 },
                 default: "128",
+                options: "<number>",
+            },
+            OptionMeta {
+                key: "max-const-size",
+                unstable: true,
+                doc: &docstring! {
+                    /// Maximum number of nodes a constant value may
+                    /// contain.
+                },
+                default: "65536",
                 options: "<number>",
             },
             OptionMeta {
@@ -592,6 +632,26 @@ impl Options {
 
                     self.max_item_depth = number;
                 }
+                "max-item-recursion" => {
+                    let Some(Ok(number)) = tail.map(str::parse) else {
+                        return Err(ParseOptionError {
+                            env,
+                            option: option.into(),
+                        });
+                    };
+
+                    self.max_item_recursion = number;
+                }
+                "max-generics-depth" => {
+                    let Some(Ok(number)) = tail.map(str::parse) else {
+                        return Err(ParseOptionError {
+                            env,
+                            option: option.into(),
+                        });
+                    };
+
+                    self.max_generics_depth = number;
+                }
                 "max-const-depth" => {
                     let Some(Ok(number)) = tail.map(str::parse) else {
                         return Err(ParseOptionError {
@@ -601,6 +661,16 @@ impl Options {
                     };
 
                     self.max_const_depth = number;
+                }
+                "max-const-size" => {
+                    let Some(Ok(number)) = tail.map(str::parse) else {
+                        return Err(ParseOptionError {
+                            env,
+                            option: option.into(),
+                        });
+                    };
+
+                    self.max_const_size = number;
                 }
                 "max-import-depth" => {
                     let Some(Ok(number)) = tail.map(str::parse) else {
@@ -694,6 +764,68 @@ impl Options {
     #[inline]
     pub fn script(&mut self, enabled: bool) {
         self.script = enabled;
+    }
+
+    /// Set the maximum nesting depth for macro, template literal, and format
+    /// specification expansions.
+    #[inline]
+    pub fn max_macro_depth(&mut self, value: usize) {
+        self.max_macro_depth = value;
+    }
+
+    /// Set the maximum depth of compiler work stacks.
+    #[inline]
+    pub fn max_depth(&mut self, value: usize) {
+        self.max_depth = value;
+    }
+
+    /// Set the maximum syntax tree depth parsed by macros.
+    #[inline]
+    pub fn max_ast_depth(&mut self, value: usize) {
+        self.max_ast_depth = value;
+    }
+
+    /// Set the maximum nesting depth of constants.
+    #[inline]
+    pub fn max_const_depth(&mut self, value: usize) {
+        self.max_const_depth = value;
+    }
+
+    /// Set the maximum number of nodes a constant value may contain.
+    #[inline]
+    pub fn max_const_size(&mut self, value: usize) {
+        self.max_const_size = value;
+    }
+
+    /// Set the maximum number of components an item path may have.
+    #[inline]
+    pub fn max_item_depth(&mut self, value: usize) {
+        self.max_item_depth = value;
+    }
+
+    /// Set the maximum depth of recursive item builds while resolving
+    /// dependencies.
+    #[inline]
+    pub fn max_item_recursion(&mut self, value: usize) {
+        self.max_item_recursion = value;
+    }
+
+    /// Set the maximum nesting depth of generic arguments.
+    #[inline]
+    pub fn max_generics_depth(&mut self, value: usize) {
+        self.max_generics_depth = value;
+    }
+
+    /// Set the maximum number of imports followed while resolving a path.
+    #[inline]
+    pub fn max_import_depth(&mut self, value: usize) {
+        self.max_import_depth = value;
+    }
+
+    /// Set the instruction budget for a single constant evaluation.
+    #[inline]
+    pub fn const_budget(&mut self, value: usize) {
+        self.const_budget = value;
     }
 }
 

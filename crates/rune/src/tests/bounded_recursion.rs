@@ -28,7 +28,7 @@ use rust_alloc::string::String;
 
 use crate::diagnostics::{Diagnostic, FatalDiagnosticKind};
 use crate::macros::{quote, MacroContext, TokenStream};
-use crate::runtime::{ConstValueBuf, MAX_CONST_DEPTH};
+use crate::runtime::ConstValueBuf;
 use crate::{SourceId, Unit, VmError};
 
 /// How deep the chains built below are.
@@ -394,7 +394,7 @@ fn a_constant_of_script_types_is_bounded() {
     );
 }
 
-/// A constant nests no more deeply than `MAX_CONST_DEPTH`, whichever way one is
+/// A constant nests no more deeply than `Options::DEFAULT.max_const_depth`, whichever way one is
 /// made.
 ///
 /// Building one from a value is bounded where the value is walked, but a
@@ -406,13 +406,15 @@ fn a_constant_of_script_types_is_bounded() {
 fn a_constant_built_out_of_others_is_bounded() {
     let mut value = ConstValueBuf::from(runtime::Inline::Unit);
 
+    let max_const_depth = Options::DEFAULT.max_const_depth;
+
     // One more level than is allowed, so the last of them has to be refused.
-    for depth in 1..=MAX_CONST_DEPTH {
+    for depth in 1..=max_const_depth {
         value = match ConstValueBuf::tuple([&*value]) {
             Ok(value) => value,
             Err(error) => {
                 assert_eq!(
-                    depth, MAX_CONST_DEPTH,
+                    depth, max_const_depth,
                     "Should be refused at the limit, not at {depth}: {error}"
                 );
 

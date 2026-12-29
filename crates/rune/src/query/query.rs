@@ -47,16 +47,12 @@ enum ContextMatch<'this, 'm> {
 /// once per level. That costs far more stack than any other nesting the
 /// compiler walks, so the bound is much smaller than the rest, and `max-depth`
 /// can lower it but not raise it.
-const MAX_ITEM_RECURSION: usize = 8;
-
 #[derive(Default)]
 pub(crate) struct QueryInner {
     /// Scratch space for parsing numbers.
     pub(crate) scratch: RefCell<String>,
     /// How deeply the item being built depends on other items which have to be
-    /// built before it can be.
-    ///
-    /// See [`MAX_ITEM_RECURSION`].
+    /// built before it can be (bounded by `max-item-recursion`).
     item_depth: usize,
     /// Resolved meta about every single item during a compilation.
     pub(crate) meta: HashMap<(ItemId, Hash), meta::Meta>,
@@ -1617,7 +1613,7 @@ impl<'a, 'arena> Query<'a, 'arena> {
         // through the whole of lowering once per level. A level cost a little
         // under 100 KiB unoptimised when this was measured, so it is bounded
         // well under what exhausted the stack a test runs on at around twenty.
-        let max = self.options.max_depth.min(MAX_ITEM_RECURSION);
+        let max = self.options.max_depth.min(self.options.max_item_recursion);
 
         if self.inner.item_depth >= max {
             return Err(compile::Error::new(
