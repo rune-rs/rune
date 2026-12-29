@@ -235,10 +235,10 @@ fn a_format_specification_survives_being_encoded() -> Result<()> {
 #[test]
 fn debug_can_be_skipped_or_omitted() -> Result<()> {
     let unit = compile()?;
-    let mut limits = UnitLimits::default();
+    let limits = UnitLimits::default();
     let bytes = unit.encode(&limits)?;
 
-    limits.debug = false;
+    let limits = limits.with_debug(false);
     let decoded = Unit::decode(&bytes, &limits)?;
     assert!(decoded.debug_info().is_none());
 
@@ -364,8 +364,8 @@ fn raised_constant_limits_round_trip_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(|| {
-            let mut limits = UnitLimits::default();
-            limits.constants.max_depth = 10_000;
+            let constants = UnitLimits::DEFAULT.constants().with_max_depth(10_000);
+            let limits = UnitLimits::default().with_constants(constants);
 
             let mut kinds = Vec::new();
 
@@ -380,7 +380,7 @@ fn raised_constant_limits_round_trip_on_a_small_stack() {
             }
 
             kinds.try_push(ConstNodeKind::Inline(Inline::Unit)).unwrap();
-            let value = ConstValueBuf::from_kinds(kinds, &limits.constants).unwrap();
+            let value = ConstValueBuf::from_kinds(kinds, &limits.constants()).unwrap();
 
             let mut logic = Logic::default();
             logic.globals.try_push(Some(value)).unwrap();
@@ -414,13 +414,14 @@ fn header_limits_are_checked_before_body_allocations() -> Result<()> {
     let bytes = unit.encode(&UnitLimits::default())?;
 
     for case in 0..3 {
-        let mut limits = UnitLimits::default();
-
-        match case {
-            0 => limits.max_bytes = bytes.len() - 1,
-            1 => limits.max_items = 0,
-            _ => limits.constants.max_nodes = 0,
-        }
+        let limits = match case {
+            0 => UnitLimits::default().with_max_bytes(bytes.len() - 1),
+            1 => UnitLimits::default().with_max_items(0),
+            _ => {
+                let constants = UnitLimits::DEFAULT.constants().with_max_nodes(0);
+                UnitLimits::default().with_constants(constants)
+            }
+        };
 
         let result = alloc::limit::with(0, || Unit::decode(&bytes, &limits)).call();
         assert!(result.unwrap_err().is_limit());
@@ -437,10 +438,7 @@ fn allocation_budgets_cover_output_and_temporary_buffers() -> Result<()> {
     let bytes = unit.encode(&UnitLimits::default())?;
 
     for memory in [0, 1, 64, 256, 1024, 4096, 65536, 1 << 20] {
-        let limits = UnitLimits {
-            max_memory: memory,
-            ..UnitLimits::default()
-        };
+        let limits = UnitLimits::default().with_max_memory(memory);
 
         let result = alloc::limit::with(memory, || Unit::decode(&bytes, &limits)).call();
         if let Err(error) = result {
@@ -470,12 +468,10 @@ fn truncated_or_mutated_containers_never_panic() -> Result<()> {
     };
 
     let unit = prepare(&mut sources).build()?;
-    let limits = UnitLimits {
-        debug: false,
-        max_memory: 1 << 20,
-        max_items: 4096,
-        ..UnitLimits::default()
-    };
+    let limits = UnitLimits::default()
+        .with_debug(false)
+        .with_max_memory(1 << 20)
+        .with_max_items(4096);
 
     let bytes = unit.encode(&limits)?;
     Unit::decode(&bytes, &limits)?;
@@ -506,8 +502,8 @@ fn truncated_or_mutated_containers_never_panic() -> Result<()> {
 /// above the default limit could not be decoded back.
 #[test]
 fn large_flat_constants_use_the_callers_node_limit() -> Result<()> {
-    let mut limits = UnitLimits::default();
-    limits.constants.max_nodes = 70_001;
+    let constants = UnitLimits::DEFAULT.constants().with_max_nodes(70_001);
+    let limits = UnitLimits::default().with_constants(constants);
 
     let mut kinds = Vec::new();
     kinds.try_push(ConstNodeKind::Instance {
@@ -520,7 +516,7 @@ fn large_flat_constants_use_the_callers_node_limit() -> Result<()> {
         kinds.try_push(ConstNodeKind::Inline(Inline::Unit))?;
     }
 
-    let value = ConstValueBuf::from_kinds(kinds, &limits.constants).unwrap();
+    let value = ConstValueBuf::from_kinds(kinds, &limits.constants()).unwrap();
     let mut logic = Logic::default();
     logic.globals.try_push(Some(value))?;
     let unit = Unit::from_parts(logic, None)?;
@@ -594,10 +590,7 @@ fn empty_container_decodes_with_zero_allocation_budget() -> Result<()> {
     let bytes = Unit::default().encode(&UnitLimits::default())?;
     assert_eq!(&bytes[..8], b"RUNEUNIT");
 
-    let limits = UnitLimits {
-        max_memory: 0,
-        ..UnitLimits::default()
-    };
+    let limits = UnitLimits::default().with_max_memory(0);
     alloc::limit::with(0, || Unit::decode(&bytes, &limits)).call()?;
     Ok(())
 }
