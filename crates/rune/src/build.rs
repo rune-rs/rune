@@ -1,5 +1,4 @@
 use core::fmt;
-use core::marker::PhantomData;
 use core::mem::take;
 
 use crate::alloc::borrow::TryToOwned;
@@ -12,7 +11,7 @@ use crate::compile::NoopSourceLoader as DefaultSourceLoader;
 use crate::compile::{
     self, CompileVisitor, Located, MetaError, Options, ParseOptionError, Pool, SourceLoader,
 };
-use crate::runtime::unit::{DefaultStorage, UnitEncoder};
+use crate::runtime::unit::Instructions;
 use crate::runtime::{Globals, Unit};
 use crate::sync::Arc;
 use crate::{parse, Context, Diagnostics, Item, SourceId, Sources, Statics, Vm};
@@ -128,15 +127,7 @@ impl core::error::Error for BuildError {
 /// let vm = Vm::new(runtime, unit);
 /// # Ok::<_, rune::support::Error>(())
 /// ```
-pub fn prepare(sources: &mut Sources) -> Build<'_, DefaultStorage> {
-    prepare_with(sources)
-}
-
-/// Prepare with a custom unit storage.
-pub fn prepare_with<S>(sources: &mut Sources) -> Build<'_, S>
-where
-    S: UnitEncoder,
-{
+pub fn prepare(sources: &mut Sources) -> Build<'_> {
     Build {
         sources,
         context: None,
@@ -147,7 +138,6 @@ where
         visitors: Vec::new(),
         source_loader: None,
         const_unit: None,
-        _unit_storage: PhantomData,
     }
 }
 
@@ -156,7 +146,7 @@ where
 /// See [`rune::prepare`] for more.
 ///
 /// [`rune::prepare`]: prepare
-pub struct Build<'a, S> {
+pub struct Build<'a> {
     sources: &'a mut Sources,
     context: Option<&'a Context>,
     diagnostics: Option<&'a mut Diagnostics>,
@@ -166,7 +156,6 @@ pub struct Build<'a, S> {
     visitors: Vec<&'a mut dyn compile::CompileVisitor>,
     source_loader: Option<&'a mut dyn SourceLoader>,
     const_unit: Option<&'a mut Option<Arc<Unit>>>,
-    _unit_storage: PhantomData<S>,
 }
 
 /// Wraps a collection of CompileVisitor
@@ -246,7 +235,7 @@ impl compile::CompileVisitor for CompileVisitorGroup<'_> {
     }
 }
 
-impl<'a, S> Build<'a, S> {
+impl<'a> Build<'a> {
     /// Modify the current [`Build`] to use the given [`Context`] while
     /// building.
     ///
@@ -415,10 +404,7 @@ impl<'a, S> Build<'a, S> {
     /// See [`rune::prepare`] for more.
     ///
     /// [`rune::prepare`]: prepare
-    pub fn build(self) -> Result<Unit<S>, BuildError>
-    where
-        S: Default + UnitEncoder,
-    {
+    pub fn build(self) -> Result<Unit, BuildError> {
         let (unit, ()) = self.build_inner(|_| ())?;
         Ok(unit)
     }
@@ -427,10 +413,7 @@ impl<'a, S> Build<'a, S> {
     fn build_inner<O>(
         mut self,
         extra: impl FnOnce(&Context) -> O,
-    ) -> Result<(Unit<S>, O), BuildError>
-    where
-        S: Default + UnitEncoder,
-    {
+    ) -> Result<(Unit, O), BuildError> {
         let default_context;
 
         let context = match self.context.take() {
@@ -551,7 +534,7 @@ impl<'a, S> Build<'a, S> {
         }
 
         let mut pool = Pool::new()?;
-        let mut unit_storage = S::default();
+        let mut unit_storage = Instructions::default();
 
         compile::compile(
             &mut unit,
@@ -589,11 +572,7 @@ impl<'a, S> Build<'a, S> {
             }
         }
     }
-}
-
-impl<'a> Build<'a, DefaultStorage> {
-    /// Convenience method to build a [`Vm`] directly from the current build
-    /// using default storage.
+    /// Build a [`Vm`] directly from the current build.
     ///
     /// The virtual machine is configured with freshly allocated [`Globals`]
     /// storage for any static items the unit declares. Use [`Vm::globals`] to

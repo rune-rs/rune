@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::cli::error::{Error, Message, Result};
 use crate::cli::{AssetKind, CommandBase, Config, ExitCode, Io, SharedFlags};
-use crate::runtime::{Globals, UnitStorage, VmError, VmExecution, VmOutcome};
+use crate::runtime::{Globals, VmError, VmExecution, VmOutcome};
 use crate::sync::Arc;
 use crate::{Context, Hash, Sources, Unit, Value, Vm};
 

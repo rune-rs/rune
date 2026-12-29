@@ -15,7 +15,7 @@ use crate::hash;
 use crate::query::QueryInner;
 use crate::runtime::debug::{DebugArgs, DebugGlobal, DebugSignature};
 use crate::runtime::inst;
-use crate::runtime::unit::UnitEncoder;
+use crate::runtime::unit::Instructions;
 use crate::runtime::{
     Address, Call, ConstValueBuf, DebugInfo, DebugInst, Inst, Label, Protocol, Rtti, RttiKind,
     StaticString, Unit, UnitFn,
@@ -131,7 +131,7 @@ impl UnitBuilder {
     /// Convert into a runtime unit, shedding our build metadata in the process.
     ///
     /// Returns `None` if the builder is still in use.
-    pub(crate) fn build<S>(mut self, span: Span, storage: S) -> compile::Result<Unit<S>> {
+    pub(crate) fn build(mut self, span: Span, storage: Instructions) -> compile::Result<Unit> {
         if let Some(debug) = &mut self.debug {
             debug.functions_rev = self.functions_rev;
             debug.hash_to_ident = self.hash_to_ident;
@@ -206,7 +206,7 @@ impl UnitBuilder {
 
     /// Build the unit assembled for constant evaluation, keeping debug
     /// information only when `debug_info` is enabled.
-    pub(crate) fn into_const_unit<S>(mut self, storage: S, debug_info: bool) -> Unit<S> {
+    pub(crate) fn into_const_unit(mut self, storage: Instructions, debug_info: bool) -> Unit {
         let debug = if debug_info {
             if let Some(debug) = &mut self.debug {
                 debug.functions_rev = self.functions_rev;
@@ -838,7 +838,7 @@ impl UnitBuilder {
         assembly: Assembly,
         call: Call,
         debug_args: Box<[Box<str>]>,
-        unit_storage: &mut dyn UnitEncoder,
+        unit_storage: &mut Instructions,
         size: usize,
     ) -> compile::Result<()> {
         tracing::trace!("instance fn: {}", item);
@@ -910,7 +910,7 @@ impl UnitBuilder {
         &mut self,
         location: Location,
         assembly: Assembly,
-        unit_storage: &mut dyn UnitEncoder,
+        unit_storage: &mut Instructions,
         size: usize,
         debug: Option<(Hash, DebugSignature)>,
     ) -> compile::Result<usize> {
@@ -936,7 +936,7 @@ impl UnitBuilder {
         hash: Hash,
         args: usize,
         assembly: Assembly,
-        unit_storage: &mut dyn UnitEncoder,
+        unit_storage: &mut Instructions,
         size: usize,
         debug: Option<DebugSignature>,
     ) -> compile::Result<()> {
@@ -1012,12 +1012,47 @@ impl UnitBuilder {
         Ok(self.debug.as_mut().unwrap())
     }
 
+    /// Optimize recursive calls targeting a function inside this unit.
+    fn resolve_raw(&self, raw: inst::Kind) -> inst::Kind {
+        match raw {
+            inst @ inst::Kind::Call {
+                hash,
+                addr,
+                args,
+                out,
+            } => {
+                if let Some(UnitFn::Offset {
+                    offset,
+                    call,
+                    args: expected,
+                    ..
+                }) = self.functions.get(&hash)
+                {
+                    if args == *expected {
+                        inst::Kind::CallOffset {
+                            offset: *offset,
+                            call: *call,
+                            addr,
+                            args,
+                            out,
+                        }
+                    } else {
+                        inst
+                    }
+                } else {
+                    inst
+                }
+            }
+            kind => kind,
+        }
+    }
+
     /// Translate the given assembly into instructions.
     fn add_assembly(
         &mut self,
         location: Location,
         assembly: Assembly,
-        storage: &mut dyn UnitEncoder,
+        storage: &mut Instructions,
         size: usize,
         debug_info: bool,
     ) -> compile::Result<()> {
@@ -1027,17 +1062,53 @@ impl UnitBuilder {
             .encode(Inst::new(inst::Kind::Allocate { size }))
             .with_span(location.span)?;
 
-        let base = storage.extend_offsets(assembly.labels.len())?;
-
         if debug_info {
             self.required_functions
                 .try_extend(assembly.required_functions)?;
         }
 
+        // Compute exact byte offsets for every instruction position so labels
+        // can be resolved to direct byte offsets before encoding.
+        let mut pos_offsets = Vec::try_with_capacity(assembly.instructions.len() + 1)?;
+        let mut cursor = storage.offset();
+
+        for (inst, span) in &assembly.instructions {
+            pos_offsets.try_push(cursor)?;
+
+            let len = match *inst {
+                AssemblyInst::Jump { .. } => Inst::new(inst::Kind::Jump { jump: 0 }).encoded_len(),
+                AssemblyInst::JumpIf { addr, .. } => Inst::new(inst::Kind::JumpIf {
+                    cond: addr,
+                    jump: 0,
+                })
+                .encoded_len(),
+                AssemblyInst::JumpIfNot { addr, .. } => Inst::new(inst::Kind::JumpIfNot {
+                    cond: addr,
+                    jump: 0,
+                })
+                .encoded_len(),
+                AssemblyInst::IterNext { addr, out, .. } => {
+                    Inst::new(inst::Kind::IterNext { addr, jump: 0, out }).encoded_len()
+                }
+                AssemblyInst::Raw { raw } => Inst::new(self.resolve_raw(raw)).encoded_len(),
+            };
+
+            cursor = cursor
+                .checked_add(len)
+                .ok_or_else(|| compile::Error::msg(*span, "Instruction byte offset overflow"))?;
+        }
+
+        pos_offsets.try_push(cursor)?;
+
         for (offset, (_, labels)) in &assembly.labels {
+            let target = pos_offsets
+                .get(*offset)
+                .copied()
+                .ok_or_else(|| compile::Error::msg(location.span, "Label offset out of range"))?;
+
             for label in labels {
-                if let Some(jump) = label.jump() {
-                    label.set_jump(storage.label_jump(base, *offset, jump));
+                if label.jump().is_some() {
+                    label.set_jump(target);
                 }
             }
         }
@@ -1055,10 +1126,6 @@ impl UnitBuilder {
                 .map(|e| e.1.as_slice())
                 .unwrap_or_default()
             {
-                if let Some(index) = label.jump() {
-                    storage.mark_offset(index);
-                }
-
                 if debug_info {
                     labels.try_push(label.to_debug_label())?;
                 }
@@ -1112,40 +1179,7 @@ impl UnitBuilder {
                         .with_span(span)?;
                 }
                 AssemblyInst::Raw { raw } => {
-                    // Optimization to avoid performing lookups for recursive
-                    // function calls.
-                    let kind = match raw {
-                        inst @ inst::Kind::Call {
-                            hash,
-                            addr,
-                            args,
-                            out,
-                        } => {
-                            if let Some(UnitFn::Offset {
-                                offset,
-                                call,
-                                args: expected,
-                                ..
-                            }) = self.functions.get(&hash)
-                            {
-                                if args == *expected {
-                                    inst::Kind::CallOffset {
-                                        offset: *offset,
-                                        call: *call,
-                                        addr,
-                                        args,
-                                        out,
-                                    }
-                                } else {
-                                    inst
-                                }
-                            } else {
-                                inst
-                            }
-                        }
-                        kind => kind,
-                    };
-
+                    let kind = self.resolve_raw(raw);
                     storage.encode(Inst::new(kind)).with_span(span)?;
                 }
             }
