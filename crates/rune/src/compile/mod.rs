@@ -74,7 +74,7 @@ mod with_span;
 pub(crate) use self::with_span::{HasSpan, WithSpan};
 
 mod compile;
-pub(crate) use self::compile::compile;
+pub(crate) use self::compile::{compile, format_ast_args};
 
 /// Helper alias for compile results.
 pub type Result<T, E = Error> = core::result::Result<T, E>;

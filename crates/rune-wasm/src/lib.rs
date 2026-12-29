@@ -95,9 +95,20 @@ struct Config {
     /// Show instructions.
     #[serde(default)]
     instructions: bool,
+    /// Show constant-evaluation instructions.
+    #[serde(default)]
+    const_instructions: bool,
     /// Suppress text warnings.
     #[serde(default)]
     suppress_text_warnings: bool,
+}
+
+#[derive(Default)]
+struct InstructionsOutput {
+    instructions: Option<String>,
+    listing: Vec<listing::Row>,
+    const_instructions: Option<String>,
+    const_listing: Vec<listing::Row>,
 }
 
 #[derive(Serialize)]
@@ -127,6 +138,8 @@ pub struct WasmCompileResult {
     output: Option<String>,
     instructions: Option<String>,
     listing: Vec<listing::Row>,
+    const_instructions: Option<String>,
+    const_listing: Vec<listing::Row>,
 }
 
 impl WasmCompileResult {
@@ -136,7 +149,7 @@ impl WasmCompileResult {
         result: String,
         diagnostics_output: Option<String>,
         diagnostics: Vec<WasmDiagnostic>,
-        (instructions, listing): (Option<String>, Vec<listing::Row>),
+        output: InstructionsOutput,
     ) -> Self {
         Self {
             error: None,
@@ -144,8 +157,10 @@ impl WasmCompileResult {
             diagnostics,
             result: Some(result),
             output: io.drain_utf8().ok().map(|s| s.into_std()),
-            instructions,
-            listing,
+            instructions: output.instructions,
+            listing: output.listing,
+            const_instructions: output.const_instructions,
+            const_listing: output.const_listing,
         }
     }
 
@@ -155,7 +170,7 @@ impl WasmCompileResult {
         error: E,
         diagnostics_output: Option<String>,
         diagnostics: Vec<WasmDiagnostic>,
-        (instructions, listing): (Option<String>, Vec<listing::Row>),
+        output: InstructionsOutput,
     ) -> Self
     where
         E: fmt::Display,
@@ -166,8 +181,10 @@ impl WasmCompileResult {
             diagnostics,
             result: None,
             output: io.drain_utf8().ok().map(|s| s.into_std()),
-            instructions,
-            listing,
+            instructions: output.instructions,
+            listing: output.listing,
+            const_instructions: output.const_instructions,
+            const_listing: output.const_listing,
         }
     }
 }
@@ -189,7 +206,7 @@ fn setup_context(io: &CaptureIo) -> Result<Context, ContextError> {
 }
 
 async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<WasmCompileResult> {
-    let instructions = (None, Vec::new());
+    let mut instructions = InstructionsOutput::default();
     let budget = config.budget.unwrap_or(1_000_000);
 
     let source = rune::Source::new("entry", input).context(Message::AddingSource)?;
@@ -210,12 +227,18 @@ async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<
 
     let mut d = rune::Diagnostics::new();
     let mut diagnostics = Vec::new();
+    let mut const_unit = None;
 
-    let result = rune::prepare(&mut sources)
+    let mut build = rune::prepare(&mut sources)
         .with_context(&context)
         .with_diagnostics(&mut d)
-        .with_options(&options)
-        .build();
+        .with_options(&options);
+
+    if config.const_instructions {
+        build = build.with_const_unit(&mut const_unit);
+    }
+
+    let result = build.build();
 
     for diagnostic in d.diagnostics() {
         match diagnostic {
@@ -293,6 +316,21 @@ async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<
             .context(Message::EmittingDiagnostics)?;
     }
 
+    if config.const_instructions {
+        if let Some(const_unit) = &const_unit {
+            let mut out = termcolor::Buffer::no_color();
+            const_unit
+                .emit_instructions(&mut out, &sources, true)
+                .context(Message::DumpingInstructions)?;
+            let text = diagnostics_output(out).context(Message::ConvertingInstructions)?;
+            let rows = listing::rows(const_unit, source_id, &text);
+            instructions.const_instructions = Some(text);
+            instructions.const_listing = rows;
+        } else {
+            instructions.const_instructions = Some(String::new());
+        }
+    }
+
     let unit = match result {
         Ok(unit) => Arc::try_new(unit).context(Message::SettingUpVm)?,
         Err(error) => {
@@ -306,16 +344,15 @@ async fn inner_compile(input: String, config: Config, io: &CaptureIo) -> Result<
         }
     };
 
-    let instructions = if config.instructions {
+    if config.instructions {
         let mut out = termcolor::Buffer::no_color();
         unit.emit_instructions(&mut out, &sources, true)
             .context(Message::DumpingInstructions)?;
         let text = diagnostics_output(out).context(Message::ConvertingInstructions)?;
         let rows = listing::rows(&unit, source_id, &text);
-        (Some(text), rows)
-    } else {
-        (None, Vec::new())
-    };
+        instructions.instructions = Some(text);
+        instructions.listing = rows;
+    }
 
     let mut vm = Vm::new(runtime, unit);
 
@@ -417,7 +454,7 @@ async fn compile_with(input: String, config: Result<Config>) -> WasmCompileResul
             error.playground_text(),
             None,
             Vec::new(),
-            (None, Vec::new()),
+            InstructionsOutput::default(),
         ),
     }
 }

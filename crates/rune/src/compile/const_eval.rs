@@ -35,10 +35,11 @@ use crate::hash_in;
 use crate::hir;
 use crate::indexing::{self, FunctionAst, Indexed};
 use crate::query::{Query, Used};
+use crate::runtime::debug::{DebugArgs, DebugSignature};
 use crate::runtime::unit::DefaultStorage;
 use crate::runtime::{
     budget, inst, Address, Call, ConstValueBuf, FunctionHandler, Globals, Inline, InstValue,
-    Memory, Output, Repr, RuntimeContext, Value, Vm, VmError, VmErrorKind, VmHaltInfo,
+    Memory, Output, Repr, RuntimeContext, Unit, Value, Vm, VmError, VmErrorKind, VmHaltInfo,
 };
 use crate::sync::Arc;
 use crate::{Any, Hash, SourceId};
@@ -74,7 +75,12 @@ enum EvalKind {
 }
 
 /// Lower, assemble, and evaluate every indexed constant item in one pass.
-pub(crate) fn build(q: &mut Query<'_, '_>) -> alloc::Result<()> {
+pub(crate) fn build(
+    q: &mut Query<'_, '_>,
+    const_unit_out: Option<&mut Option<Arc<Unit>>>,
+) -> alloc::Result<()> {
+    let debug_info = const_unit_out.is_some() && q.options.debug_info;
+
     if q.inner.indexed_consts.is_empty() {
         return Ok(());
     }
@@ -90,9 +96,13 @@ pub(crate) fn build(q: &mut Query<'_, '_>) -> alloc::Result<()> {
             Ok(Some(meta)) => {
                 let location = meta.item_meta.location;
 
-                if let Err(error) =
-                    const_unit_builder.insert_meta(&location.span, &meta, q.pool, q.inner, false)
-                {
+                if let Err(error) = const_unit_builder.insert_meta(
+                    &location.span,
+                    &meta,
+                    q.pool,
+                    q.inner,
+                    debug_info,
+                ) {
                     q.diagnostics.error(location.source_id, error)?;
                 }
             }
@@ -104,9 +114,13 @@ pub(crate) fn build(q: &mut Query<'_, '_>) -> alloc::Result<()> {
                 }) {
                     let location = meta.item_meta.location;
 
-                    if let Err(error) =
-                        const_unit_builder.insert_meta(&location.span, meta, q.pool, q.inner, false)
-                    {
+                    if let Err(error) = const_unit_builder.insert_meta(
+                        &location.span,
+                        meta,
+                        q.pool,
+                        q.inner,
+                        debug_info,
+                    ) {
                         q.diagnostics.error(location.source_id, error)?;
                     }
                 }
@@ -235,6 +249,7 @@ pub(crate) fn build(q: &mut Query<'_, '_>) -> alloc::Result<()> {
             item_meta,
             item_work,
             slots,
+            debug_info,
         );
         q.inner.const_building = None;
 
@@ -243,11 +258,19 @@ pub(crate) fn build(q: &mut Query<'_, '_>) -> alloc::Result<()> {
         }
     }
 
-    if q.diagnostics.has_error() || eval_entries.is_empty() {
+    if q.diagnostics.has_error() || (eval_entries.is_empty() && const_unit_out.is_none()) {
         return Ok(());
     }
 
-    let unit = Arc::try_new(const_unit_builder.into_const_unit(storage))?;
+    let unit = Arc::try_new(const_unit_builder.into_const_unit(storage, debug_info))?;
+
+    if let Some(out) = const_unit_out {
+        *out = Some(unit.clone());
+    }
+
+    if eval_entries.is_empty() {
+        return Ok(());
+    }
     let runtime = match runtime_context() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -411,6 +434,7 @@ fn assemble_item(
     item_meta: ItemMeta,
     item_work: ConstWork,
     slots: Option<(usize, usize)>,
+    debug_info: bool,
 ) -> compile::Result<()> {
     let location = item_meta.location;
     let hash = q.pool.item_type_hash(item_meta.item);
@@ -425,6 +449,26 @@ fn assemble_item(
                 (hir, hir_cx.take_exprs())
             };
 
+            let (fn_debug, body_debug) = if debug_info {
+                let item = q.pool.item(item_meta.item).try_to_owned()?;
+                let body_debug = if slots.is_some() {
+                    let mut body_item = item.try_clone()?;
+                    body_item.push("body")?;
+                    Some((
+                        hash.with_function_parameters(Hash::ident("body")),
+                        DebugSignature::new(body_item, DebugArgs::EmptyArgs),
+                    ))
+                } else {
+                    None
+                };
+                (
+                    Some(DebugSignature::new(item, DebugArgs::EmptyArgs)),
+                    body_debug,
+                )
+            } else {
+                (None, None)
+            };
+
             assemble_body(
                 q,
                 unit,
@@ -432,6 +476,8 @@ fn assemble_item(
                 location,
                 hash,
                 slots,
+                fn_debug,
+                body_debug,
                 &hir,
                 &exprs,
                 |cx| {
@@ -447,6 +493,21 @@ fn assemble_item(
                 (hir, hir_cx.take_exprs())
             };
 
+            let (fn_debug, body_debug) = if debug_info {
+                let item = q.pool.item(item_meta.item).try_to_owned()?;
+                let mut body_item = item.try_clone()?;
+                body_item.push("body")?;
+                (
+                    Some(DebugSignature::new(item, DebugArgs::EmptyArgs)),
+                    Some((
+                        hash.with_function_parameters(Hash::ident("body")),
+                        DebugSignature::new(body_item, DebugArgs::EmptyArgs),
+                    )),
+                )
+            } else {
+                (None, None)
+            };
+
             assemble_body(
                 q,
                 unit,
@@ -454,6 +515,8 @@ fn assemble_item(
                 location,
                 hash,
                 slots,
+                fn_debug,
+                body_debug,
                 &hir,
                 &exprs,
                 |cx| {
@@ -464,6 +527,13 @@ fn assemble_item(
         }
         ConstWork::Fn(f) => {
             let args = q.args;
+            let fn_debug = if debug_info {
+                let debug_args = compile::format_ast_args(q.sources, location, false, &f.args)?;
+                let item = q.pool.item(item_meta.item).try_to_owned()?;
+                Some(DebugSignature::new(item, DebugArgs::Named(debug_args)))
+            } else {
+                None
+            };
             let (hir, exprs) = {
                 let mut hir_cx = hir::Ctxt::with_const(&arena, q.borrow(), location.source_id)?;
                 let hir = match &f.ast {
@@ -477,10 +547,22 @@ fn assemble_item(
                 (hir, hir_cx.take_exprs())
             };
 
-            assemble_body(q, unit, storage, location, hash, None, &hir, &exprs, |cx| {
-                v2::assemble::fn_from_item_fn(cx, &hir)?;
-                Ok(hir.args.len())
-            })
+            assemble_body(
+                q,
+                unit,
+                storage,
+                location,
+                hash,
+                None,
+                fn_debug,
+                None,
+                &hir,
+                &exprs,
+                |cx| {
+                    v2::assemble::fn_from_item_fn(cx, &hir)?;
+                    Ok(hir.args.len())
+                },
+            )
         }
     }
 }
@@ -493,6 +575,8 @@ fn assemble_body<'hir>(
     location: Location,
     hash: Hash,
     slots: Option<(usize, usize)>,
+    fn_debug: Option<DebugSignature>,
+    body_debug: Option<(Hash, DebugSignature)>,
     span: &'hir dyn Spanned,
     exprs: &'hir hir::Exprs<'hir>,
     f: impl FnOnce(&mut v2::Ctxt<'_, 'hir, '_>) -> compile::Result<usize>,
@@ -523,7 +607,7 @@ fn assemble_body<'hir>(
     };
 
     if let Some((state_slot, value_slot)) = slots {
-        let body_offset = unit.add_const_body(location, asm, storage, size)?;
+        let body_offset = unit.add_const_body(location, asm, storage, size, body_debug)?;
         let max_const_depth = options.max_depth.min(options.max_const_depth);
         let max_const_size = options.max_const_size;
         let wrapper = build_const_wrapper(
@@ -535,9 +619,9 @@ fn assemble_body<'hir>(
             max_const_depth,
             max_const_size,
         )?;
-        unit.new_const_function(location, hash, 0, wrapper, storage, 3)
+        unit.new_const_function(location, hash, 0, wrapper, storage, 3, fn_debug)
     } else {
-        unit.new_const_function(location, hash, args, asm, storage, size)
+        unit.new_const_function(location, hash, args, asm, storage, size, fn_debug)
     }
 }
 

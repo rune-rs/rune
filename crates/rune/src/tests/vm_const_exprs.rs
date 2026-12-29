@@ -881,6 +881,80 @@ fn test_failed_const_resets_evaluating_state() {
 }
 
 #[test]
+fn test_with_const_unit_debug_info() {
+    let source_text = r#"
+        const fn helper(n) { n + 1 }
+        const X = helper(41);
+        static S = X;
+        pub fn main() { S }
+    "#;
+
+    let mut sources = crate::tests::sources(source_text);
+    let mut const_unit = None;
+    let mut diagnostics = Diagnostics::new();
+    let _unit = prepare(&mut sources)
+        .with_diagnostics(&mut diagnostics)
+        .with_const_unit(&mut const_unit)
+        .build()
+        .expect("should compile");
+
+    let const_unit = const_unit.expect("expected const unit");
+    let debug = const_unit.debug_info().expect("expected debug info");
+    assert!(!debug.functions.is_empty());
+    assert!(!debug.instructions.is_empty());
+    assert!(debug
+        .instructions
+        .values()
+        .all(|inst| inst.span.end.into_usize() <= source_text.len()));
+
+    #[cfg(feature = "emit")]
+    {
+        let mut out = crate::termcolor::Buffer::no_color();
+        const_unit
+            .emit_instructions(&mut out, &sources, true)
+            .expect("emit instructions should succeed");
+        let text = String::from_utf8(out.into_inner()).expect("utf8");
+        assert!(text.contains("fn helper(n)"), "{text}");
+        assert!(text.contains("fn X"), "{text}");
+        assert!(text.contains("fn S"), "{text}");
+    }
+
+    // With debug_info disabled, the const unit is still captured without debug info.
+    let mut sources = crate::tests::sources(source_text);
+    let mut options = Options::default();
+    options.debug_info(false);
+    let mut const_unit = None;
+    let _unit = prepare(&mut sources)
+        .with_options(&options)
+        .with_const_unit(&mut const_unit)
+        .build()
+        .expect("should compile");
+    let const_unit = const_unit.expect("expected const unit");
+    assert!(const_unit.debug_info().is_none());
+
+    // A script with no constants leaves the output slot empty.
+    let mut sources = crate::tests::sources("pub fn main() { 1 }");
+    let mut const_unit = None;
+    let _unit = prepare(&mut sources)
+        .with_const_unit(&mut const_unit)
+        .build()
+        .expect("should compile");
+    assert!(const_unit.is_none());
+
+    // A failing constant evaluation still returns the compiled const unit.
+    let mut sources = crate::tests::sources("const A = 1 / 0; pub fn main() { A }");
+    let mut const_unit = None;
+    let mut diagnostics = Diagnostics::new();
+    let result = prepare(&mut sources)
+        .with_diagnostics(&mut diagnostics)
+        .with_const_unit(&mut const_unit)
+        .build();
+    assert!(result.is_err());
+    let const_unit = const_unit.expect("expected const unit on eval error");
+    assert!(const_unit.debug_info().is_some());
+}
+
+#[test]
 fn test_const_eval_isolates_runtime_context() {
     use crate::diagnostics::{Diagnostic, FatalDiagnosticKind};
     use std::sync::atomic::{AtomicBool, Ordering};

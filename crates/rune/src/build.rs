@@ -146,6 +146,7 @@ where
         statics: None,
         visitors: Vec::new(),
         source_loader: None,
+        const_unit: None,
         _unit_storage: PhantomData,
     }
 }
@@ -164,6 +165,7 @@ pub struct Build<'a, S> {
     statics: Option<&'a Statics>,
     visitors: Vec<&'a mut dyn compile::CompileVisitor>,
     source_loader: Option<&'a mut dyn SourceLoader>,
+    const_unit: Option<&'a mut Option<Arc<Unit>>>,
     _unit_storage: PhantomData<S>,
 }
 
@@ -397,6 +399,17 @@ impl<'a, S> Build<'a, S> {
         self
     }
 
+    /// Capture the compiled constant-evaluation [`Unit`], if any constants are
+    /// present.
+    ///
+    /// When set and [`Options::debug_info`] is enabled, debug information is
+    /// recorded on the constant unit as well.
+    #[inline]
+    pub fn with_const_unit(mut self, const_unit: &'a mut Option<Arc<Unit>>) -> Self {
+        self.const_unit = Some(const_unit);
+        self
+    }
+
     /// Build a [`Unit`] with the current configuration.
     ///
     /// See [`rune::prepare`] for more.
@@ -553,6 +566,7 @@ impl<'a, S> Build<'a, S> {
             &self.args,
             statics,
             &mut unit_storage,
+            self.const_unit.take(),
         )?;
 
         if diagnostics.has_error() {

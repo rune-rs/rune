@@ -66,11 +66,12 @@ impl Props {
         (source, prelude.join("\n"))
     }
 
-    fn config(&self, instructions: bool) -> Result<Config> {
+    fn config(&self, instructions: bool, const_instructions: bool) -> Result<Config> {
         let mut config = serde_json::json!({
             "budget": BUDGET,
             "options": self.options,
             "instructions": instructions,
+            "const_instructions": const_instructions,
         });
 
         if let Some(extra) = &self.config {
@@ -97,6 +98,7 @@ pub struct Tip {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Instructions,
+    ConstInstructions,
     SyntaxTree,
 }
 
@@ -428,9 +430,19 @@ impl Component for Editor {
 
                 self.refresh_tree();
 
-                let listed = self.result.as_ref().is_some_and(|r| !r.listing.is_empty());
+                let needs_run = match self.side {
+                    Some(Side::Instructions) => self
+                        .result
+                        .as_ref()
+                        .is_none_or(|r| r.instructions.is_none()),
+                    Some(Side::ConstInstructions) => self
+                        .result
+                        .as_ref()
+                        .is_none_or(|r| r.const_instructions.is_none()),
+                    _ => false,
+                };
 
-                if self.side == Some(Side::Instructions) && !listed {
+                if needs_run {
                     self.run(ctx);
                 }
 
@@ -448,7 +460,10 @@ impl Component for Editor {
                 self.running = false;
                 self.stale = false;
 
-                if self.side == Some(Side::Instructions) {
+                if matches!(
+                    self.side,
+                    Some(Side::Instructions | Side::ConstInstructions)
+                ) {
                     self.hover = None;
                 }
 
@@ -465,6 +480,7 @@ impl Component for Editor {
 
         let side_title = match self.side {
             Some(Side::SyntaxTree) => "Syntax tree",
+            Some(Side::ConstInstructions) => "Const instructions",
             _ => "Instructions",
         };
 
@@ -525,6 +541,12 @@ impl Component for Editor {
                         {"Instructions"}
                     </label>
                     <label class="rune-option">
+                        <input class="rune-checkbox" type="checkbox" title="Show compiled constant-evaluation instructions"
+                            checked={self.side == Some(Side::ConstInstructions)}
+                            onchange={link.callback(|e: Event| Msg::Side(Side::ConstInstructions, checked(&e)))} />
+                        {"Const instructions"}
+                    </label>
+                    <label class="rune-option">
                         <input class="rune-checkbox" type="checkbox" title="Show the syntax tree the source parses into"
                             checked={self.side == Some(Side::SyntaxTree)}
                             onchange={link.callback(|e: Event| Msg::Side(Side::SyntaxTree, checked(&e)))} />
@@ -568,7 +590,10 @@ impl Editor {
             input.push_str(&props.prelude);
         }
 
-        let config = props.config(self.side == Some(Side::Instructions));
+        let config = props.config(
+            self.side == Some(Side::Instructions),
+            self.side == Some(Side::ConstInstructions),
+        );
 
         self.generation = self.generation.wrapping_add(1);
         self.running = true;
@@ -732,7 +757,12 @@ impl Editor {
             return None;
         }
 
-        match self.result.as_ref()?.listing.get(self.hover?)? {
+        let rows = match self.side {
+            Some(Side::ConstInstructions) => &self.result.as_ref()?.const_listing,
+            _ => &self.result.as_ref()?.listing,
+        };
+
+        match rows.get(self.hover?)? {
             Row::Inst {
                 span: Some((start, end)),
                 ..
@@ -744,6 +774,7 @@ impl Editor {
     fn view_side(&self, ctx: &Context<Self>) -> Html {
         match self.side {
             Some(Side::SyntaxTree) => self.view_tree(ctx),
+            Some(Side::ConstInstructions) => self.view_const_listing(ctx),
             _ => self.view_listing(ctx),
         }
     }
@@ -808,14 +839,35 @@ impl Editor {
             return html! { <p class="rune-side-empty">{"Nothing to show: the program did not compile."}</p> };
         }
 
-        let hovered = match self.hover.and_then(|i| result.listing.get(i)) {
+        self.view_rows(ctx, &result.listing)
+    }
+
+    fn view_const_listing(&self, ctx: &Context<Self>) -> Html {
+        let Some(result) = &self.result else {
+            return html! { <p class="rune-side-empty">{"Run the program to see what its constants compile to."}</p> };
+        };
+
+        if result.const_listing.is_empty() {
+            let msg = if result.const_instructions.is_none() && result.error.is_some() {
+                "Nothing to show: the program did not compile."
+            } else {
+                "Nothing to show: the program has no constants."
+            };
+            return html! { <p class="rune-side-empty">{msg}</p> };
+        }
+
+        self.view_rows(ctx, &result.const_listing)
+    }
+
+    fn view_rows(&self, ctx: &Context<Self>, listing: &[Row]) -> Html {
+        let hovered = match self.hover.and_then(|i| listing.get(i)) {
             Some(Row::Inst {
                 span: Some(span), ..
             }) => Some(*span),
             _ => None,
         };
 
-        let rows = result.listing.iter().enumerate().map(|(index, row)| match row {
+        let rows = listing.iter().enumerate().map(|(index, row)| match row {
             Row::Function { signature, hash } => html! {
                 <div class="rune-listing-row function">
                     <span class="rune-inst-keyword">{"fn "}</span>

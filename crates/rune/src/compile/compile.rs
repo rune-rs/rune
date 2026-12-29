@@ -13,11 +13,14 @@ use crate::macros::Storage;
 use crate::parse::Resolve;
 use crate::query::{Build, BuildEntry, Query, SecondaryBuild, Used};
 use crate::runtime::unit::UnitEncoder;
+use crate::runtime::Unit;
 use crate::shared::Gen;
+use crate::sync::Arc;
 use crate::worker::{LoadFileKind, Task, Worker};
 use crate::{Diagnostics, SourceId, Sources, Statics};
 
 /// Encode the given object into a collection of asm.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compile(
     unit: &mut UnitBuilder,
     prelude: &Prelude,
@@ -31,6 +34,7 @@ pub(crate) fn compile(
     args: &[String],
     statics: &Statics,
     unit_storage: &mut dyn UnitEncoder,
+    const_unit: Option<&mut Option<Arc<Unit>>>,
 ) -> alloc::Result<()> {
     // Shared id generator.
     let gen = Gen::new();
@@ -97,7 +101,7 @@ pub(crate) fn compile(
         return Ok(());
     }
 
-    crate::compile::const_eval::build(&mut worker.q)?;
+    crate::compile::const_eval::build(&mut worker.q, const_unit)?;
 
     if worker.q.diagnostics.has_error() {
         return Ok(());
@@ -524,7 +528,7 @@ where
     Ok(args.try_into_boxed_slice()?)
 }
 
-fn format_ast_args<'a, I>(
+pub(crate) fn format_ast_args<'a, I>(
     sources: &Sources,
     location: Location,
     environment: bool,
