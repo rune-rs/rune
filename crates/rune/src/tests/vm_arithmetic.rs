@@ -295,3 +295,32 @@ fn pow_and_abs_report_an_overflow() {
     let out: Option<i64> = eval("(-9223372036854775808i64).checked_abs()");
     assert_eq!(out, None);
 }
+
+/// `char::to_digit` in Rust panics for a radix outside of `2..=36`. A script
+/// which passes one gets an error instead of taking the host down with it.
+#[test]
+fn to_digit_reports_an_invalid_radix() {
+    assert_vm_error!("'1'.to_digit(0)", Panic { .. } => {});
+    assert_vm_error!("'1'.to_digit(1)", Panic { .. } => {});
+    assert_vm_error!("'1'.to_digit(37)", Panic { .. } => {});
+
+    let out: Option<u32> = eval("'1'.to_digit(2)");
+    assert_eq!(out, Some(1));
+
+    let out: Option<u32> = eval("'z'.to_digit(36)");
+    assert_eq!(out, Some(35));
+}
+
+/// `f64::clamp` in Rust panics if `min > max` or if either is NaN.
+#[test]
+fn clamp_reports_invalid_limits() {
+    assert_vm_error!("1.0.clamp(3.0, 2.0)", Panic { .. } => {});
+    assert_vm_error!("1.0.clamp(f64::NAN, 2.0)", Panic { .. } => {});
+    assert_vm_error!("1.0.clamp(0.0, f64::NAN)", Panic { .. } => {});
+
+    let out: f64 = eval("1.0.clamp(2.0, 2.0)");
+    assert_eq!(out, 2.0);
+
+    let out: f64 = eval("f64::NAN.clamp(0.0, 1.0)");
+    assert!(out.is_nan());
+}

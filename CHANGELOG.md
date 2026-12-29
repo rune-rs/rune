@@ -408,6 +408,9 @@ host which has some should pass it to `Vm::with_seed`.
   modules and associated with types, which it used to leave out. The `MIN` and
   `MAX` of `u64` documented the bounds of `i64`. A documentation link to a
   constant declared by a script resolves, as one to a native constant does.
+- `char::to_digit` with a radix of 0 or 1, and `f64::clamp` with a `min` larger
+  than `max` or a limit which is NaN, are errors in the script. They used to
+  panic the host.
 
 <!--
 TODO: The entries above cover statics only. The rest of 0.15.0 is still to be

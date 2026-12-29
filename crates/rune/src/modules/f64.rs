@@ -883,10 +883,23 @@ fn cos(this: f64) -> f64 {
 /// assert!((2.0f64).clamp(-2.0, 1.0) == 1.0);
 /// assert!((f64::NAN).clamp(-2.0, 1.0).is_nan());
 /// ```
+///
+/// Passing a `min` which is larger than `max`, causing a panic:
+///
+/// ```rune,should_panic
+/// // this panics
+/// let _ = 1.0.clamp(3.0, 2.0);
+/// ```
 #[rune::function(instance)]
 #[cfg(feature = "std")]
-fn clamp(this: f64, min: f64, max: f64) -> f64 {
-    this.clamp(min, max)
+fn clamp(this: f64, min: f64, max: f64) -> Result<f64, VmError> {
+    if min > max || min.is_nan() || max.is_nan() {
+        return Err(VmError::panic(
+            "clamp: min is larger than max, or one of them is NaN",
+        ));
+    }
+
+    Ok(this.clamp(min, max))
 }
 
 /// Calculates Euclidean division, the matching method for rem_euclid.

@@ -334,7 +334,7 @@ fn is_whitespace(c: char) -> bool {
 ///
 /// # Panics
 ///
-/// Panics if given a radix larger than 36.
+/// Panics if given a radix smaller than 2 or larger than 36.
 ///
 /// # Examples
 ///
@@ -358,11 +358,22 @@ fn is_whitespace(c: char) -> bool {
 /// // this panics
 /// let _ = '1'.to_digit(37);
 /// ```
+///
+/// Passing a small radix, causing a panic:
+///
+/// ```rune,should_panic
+/// // this panics
+/// let _ = '1'.to_digit(1);
+/// ```
 #[rune::function(instance)]
 #[inline]
 fn to_digit(c: char, radix: u32) -> Result<Option<u32>, VmError> {
     if radix > 36 {
         return Err(VmError::panic("to_digit: radix is too high (maximum 36)"));
+    }
+
+    if radix < 2 {
+        return Err(VmError::panic("to_digit: radix is too low (minimum 2)"));
     }
 
     Ok(char::to_digit(c, radix))
