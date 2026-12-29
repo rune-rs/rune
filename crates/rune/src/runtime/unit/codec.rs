@@ -169,18 +169,17 @@ impl core::error::Error for UnitFormatError {
 /// including temporary sorting and validation buffers. Caller-owned input
 /// bytes, the existing unit, and allocator bookkeeping are excluded.
 #[derive(Debug, Clone, Copy)]
-#[non_exhaustive]
 pub struct UnitLimits {
     /// Maximum container size in bytes.
-    pub max_bytes: usize,
+    pub(crate) max_bytes: usize,
     /// Maximum cumulative allocation budget in bytes.
-    pub max_memory: usize,
+    pub(crate) max_memory: usize,
     /// Maximum entries in any collection or instruction operand count.
-    pub max_items: usize,
+    pub(crate) max_items: usize,
     /// Limits on each constant tree.
-    pub constants: ConstLimits,
+    pub(crate) constants: ConstLimits,
     /// Include or decode the optional debug section.
-    pub debug: bool,
+    pub(crate) debug: bool,
 }
 
 impl UnitLimits {
@@ -192,6 +191,77 @@ impl UnitLimits {
         constants: ConstLimits::DEFAULT,
         debug: true,
     };
+
+    /// Construct unit limits using [`Self::DEFAULT`].
+    #[inline]
+    pub const fn new() -> Self {
+        Self::DEFAULT
+    }
+
+    /// Maximum container size in bytes.
+    #[inline]
+    pub const fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    /// Set the maximum container size in bytes.
+    #[inline]
+    pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Maximum cumulative allocation budget in bytes.
+    #[inline]
+    pub const fn max_memory(&self) -> usize {
+        self.max_memory
+    }
+
+    /// Set the maximum cumulative allocation budget in bytes.
+    #[inline]
+    pub const fn with_max_memory(mut self, max_memory: usize) -> Self {
+        self.max_memory = max_memory;
+        self
+    }
+
+    /// Maximum entries in any collection or instruction operand count.
+    #[inline]
+    pub const fn max_items(&self) -> usize {
+        self.max_items
+    }
+
+    /// Set the maximum entries in any collection or instruction operand count.
+    #[inline]
+    pub const fn with_max_items(mut self, max_items: usize) -> Self {
+        self.max_items = max_items;
+        self
+    }
+
+    /// Limits on each constant tree.
+    #[inline]
+    pub const fn constants(&self) -> ConstLimits {
+        self.constants
+    }
+
+    /// Set limits on each constant tree.
+    #[inline]
+    pub const fn with_constants(mut self, constants: ConstLimits) -> Self {
+        self.constants = constants;
+        self
+    }
+
+    /// Whether the optional debug section is included or decoded.
+    #[inline]
+    pub const fn debug(&self) -> bool {
+        self.debug
+    }
+
+    /// Set whether to include or decode the optional debug section.
+    #[inline]
+    pub const fn with_debug(mut self, debug: bool) -> Self {
+        self.debug = debug;
+        self
+    }
 }
 
 impl Default for UnitLimits {

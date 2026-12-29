@@ -10,6 +10,7 @@ use crate::cli::error::{Error, Message, Result};
 use crate::cli::{visitor, Io, SharedFlags};
 use crate::compile::FileSourceLoader;
 use crate::runtime::unit::UnitLimits;
+use crate::runtime::ConstLimits;
 use crate::sync::Arc;
 use crate::{Context, Diagnostics, Hash, ItemBuf, Options, Source, Sources, Unit};
 
@@ -38,9 +39,10 @@ pub(super) fn load(
     sources.insert(source)?;
     super::insert_declarations(&mut sources, declarations)?;
 
-    let mut limits = UnitLimits::default();
-    limits.constants.max_depth = options.max_const_depth;
-    limits.constants.max_nodes = options.max_const_size;
+    let constants = ConstLimits::default()
+        .with_max_depth(options.max_const_depth)
+        .with_max_nodes(options.max_const_size);
+    let limits = UnitLimits::default().with_constants(constants);
 
     let use_cache = options.bytecode && should_cache_be_used(path, &bytecode_path)?;
 
@@ -99,7 +101,7 @@ pub(super) fn load(
 /// rebuild it cleanly.
 fn load_cached_unit(path: &Path, limits: &UnitLimits) -> Result<Option<Arc<Unit>>> {
     let file = fs::File::open(path)?;
-    let max_file_size = limits.max_bytes.min(limits.max_memory);
+    let max_file_size = limits.max_bytes().min(limits.max_memory());
     let size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
 
     if size > max_file_size {
@@ -131,8 +133,8 @@ fn load_cached_unit(path: &Path, limits: &UnitLimits) -> Result<Option<Arc<Unit>
         return Ok(None);
     }
 
-    let mut decode_limits = *limits;
-    decode_limits.max_memory = limits.max_memory.saturating_sub(bytes.capacity());
+    let decode_limits =
+        limits.with_max_memory(limits.max_memory().saturating_sub(bytes.capacity()));
 
     match Unit::decode(&bytes, &decode_limits) {
         Ok(unit) => {

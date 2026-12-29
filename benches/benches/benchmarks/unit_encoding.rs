@@ -51,8 +51,7 @@ fn compile(debug_info: bool) -> Unit {
 fn unit_encoding(c: &mut Criterion) {
     let unit = compile(true);
     let limits = UnitLimits::default();
-    let mut no_debug = limits;
-    no_debug.debug = false;
+    let no_debug = limits.with_debug(false);
 
     let native = unit.encode(&limits).expect("encode native");
     let foreign = unit

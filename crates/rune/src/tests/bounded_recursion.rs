@@ -535,11 +535,12 @@ fn a_constant_which_is_not_a_tree_is_not_read_back() {
 fn a_deep_constant_is_not_deserialized() {
     use crate::runtime::unit::{Logic, UnitLimits};
 
-    let mut deep_limits = UnitLimits::default();
-    deep_limits.constants.max_depth = 4096;
-    deep_limits.constants.max_nodes = 4096;
+    let deep_constants = ConstLimits::default()
+        .with_max_depth(4096)
+        .with_max_nodes(4096);
+    let deep_limits = UnitLimits::default().with_constants(deep_constants);
 
-    let deep = ConstValueBuf::from_kinds(nested_kinds(4000), &deep_limits.constants)
+    let deep = ConstValueBuf::from_kinds(nested_kinds(4000), &deep_limits.constants())
         .expect("Deep constant should build with raised limits");
     let mut deep_logic = Logic::default();
     deep_logic.globals.try_push(Some(deep)).unwrap();
@@ -554,7 +555,7 @@ fn a_deep_constant_is_not_deserialized() {
 
     Unit::decode(&deep_bytes, &deep_limits).expect("Raised limits should accept the deep constant");
 
-    let shallow = ConstValueBuf::from_kinds(nested_kinds(8), &UnitLimits::DEFAULT.constants)
+    let shallow = ConstValueBuf::from_kinds(nested_kinds(8), &UnitLimits::DEFAULT.constants())
         .expect("Shallow constant should build");
     let mut shallow_logic = Logic::default();
     shallow_logic.globals.try_push(Some(shallow)).unwrap();
