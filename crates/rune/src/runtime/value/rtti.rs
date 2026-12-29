@@ -2,11 +2,6 @@ use core::borrow::Borrow;
 use core::cmp::Ordering;
 use core::hash;
 
-#[cfg(feature = "musli02")]
-use musli_core02::{Decode, Encode};
-#[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
-
 use crate::alloc::prelude::*;
 use crate::alloc::HashMap;
 use crate::item::Item;
@@ -35,12 +30,6 @@ impl Accessor<'_> {
 
 /// The kind of value stored.
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(
-    feature = "serde",
-    derive(Serialize, Deserialize),
-    serde(rename_all = "kebab-case")
-)]
-#[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
 pub(crate) enum RttiKind {
     /// The value stored is empty.
     Empty,
@@ -52,8 +41,6 @@ pub(crate) enum RttiKind {
 
 /// Runtime information on variant.
 #[derive(Debug)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
 #[non_exhaustive]
 pub struct Rtti {
     /// The kind of value.
@@ -68,63 +55,7 @@ pub struct Rtti {
     ///
     /// This is a hash map since every access of a field by name goes through
     /// it, so it has to be put in order when it is encoded.
-    #[cfg_attr(
-        feature = "serde",
-        serde(serialize_with = "self::ordered_fields::serialize")
-    )]
-    #[cfg_attr(feature = "musli02", musli(with = self::ordered_fields))]
     pub(crate) fields: FieldMap<Box<str>, usize>,
-}
-
-/// Encodes fields ordered by name, since the order of a hash map differs from
-/// one process to the next.
-#[cfg(any(feature = "serde", feature = "musli02"))]
-mod ordered_fields {
-    #[cfg(feature = "musli02")]
-    use musli_core02::{Context, Decoder, Encoder};
-    #[cfg(feature = "serde")]
-    use serde::ser::{Error, Serialize, Serializer};
-
-    use crate::alloc::prelude::*;
-    use crate::alloc::{self, BTreeMap, Box};
-    use crate::runtime::FieldMap;
-
-    type Fields = FieldMap<Box<str>, usize>;
-
-    fn ordered(fields: &Fields) -> alloc::Result<BTreeMap<&str, usize>> {
-        fields
-            .iter()
-            .map(|(name, &index)| (name.as_ref(), index))
-            .try_collect()
-    }
-
-    #[cfg(feature = "serde")]
-    pub(super) fn serialize<S>(fields: &Fields, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        ordered(fields)
-            .map_err(S::Error::custom)?
-            .serialize(serializer)
-    }
-
-    #[cfg(feature = "musli02")]
-    pub(super) fn encode<E>(fields: &Fields, encoder: E) -> Result<(), E::Error>
-    where
-        E: Encoder,
-    {
-        let cx = encoder.cx();
-        let fields = ordered(fields).map_err(|error| cx.custom(error))?;
-        encoder.encode(fields)
-    }
-
-    #[cfg(feature = "musli02")]
-    pub(super) fn decode<'de, D>(decoder: D) -> Result<Fields, D::Error>
-    where
-        D: Decoder<'de>,
-    {
-        decoder.decode()
-    }
 }
 
 impl Rtti {

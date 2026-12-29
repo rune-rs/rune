@@ -526,40 +526,44 @@ fn a_constant_which_is_not_a_tree_is_not_read_back() {
     }
 }
 
-/// Reading a constant back through each of the two formats a unit is written
-/// in goes through the same check.
+/// Reading a constant back through the unit format enforces the caller's depth
+/// limit before walking the constant tree.
 ///
-/// The nodes are written down as they are and the shape is worked out again on
-/// the way in, so neither format has a nesting of its own for a walk to descend
-/// through - which is what makes a deep constant a rejected document rather
-/// than an overflow inside the decoder.
+/// The nodes are stored flat in pre-order and measured iteratively on decode,
+/// so a deep constant is rejected cleanly rather than overflowing the stack.
 #[test]
 fn a_deep_constant_is_not_deserialized() {
-    let deep = Vec::from_iter(nested_kinds(4000));
-    let shallow = Vec::from_iter(nested_kinds(8));
+    use crate::runtime::unit::{Logic, UnitLimits};
 
-    #[cfg(feature = "serde")]
-    {
-        let json = serde_json::to_string(&deep).expect("Nodes should serialize");
-        let error =
-            serde_json::from_str::<ConstValueBuf>(&json).expect_err("Should exceed the limit");
-        assert!(error.to_string().contains("nested too deeply"), "{error}");
+    let mut deep_limits = UnitLimits::default();
+    deep_limits.constants.max_depth = 4096;
+    deep_limits.constants.max_nodes = 4096;
 
-        let json = serde_json::to_string(&shallow).expect("Nodes should serialize");
-        serde_json::from_str::<ConstValueBuf>(&json).expect("Shallow constant should deserialize");
-    }
+    let deep = ConstValueBuf::from_kinds(nested_kinds(4000), &deep_limits.constants)
+        .expect("Deep constant should build with raised limits");
+    let mut deep_logic = Logic::default();
+    deep_logic.globals.try_push(Some(deep)).unwrap();
+    let deep_unit = Unit::from_parts(deep_logic, None).unwrap();
+    let deep_bytes = deep_unit
+        .encode(&deep_limits)
+        .expect("Deep unit should encode with raised limits");
 
-    #[cfg(feature = "byte-code")]
-    {
-        let bytes = musli::storage::to_vec(&deep).expect("Nodes should encode");
-        let error = musli::storage::from_slice::<ConstValueBuf>(&bytes)
-            .expect_err("Should exceed the limit");
-        assert!(error.to_string().contains("nested too deeply"), "{error}");
+    let error = Unit::decode(&deep_bytes, &UnitLimits::default())
+        .expect_err("Default limits should reject a deep constant");
+    assert!(error.is_limit(), "{error}");
 
-        let bytes = musli::storage::to_vec(&shallow).expect("Nodes should encode");
-        musli::storage::from_slice::<ConstValueBuf>(&bytes)
-            .expect("Shallow constant should decode");
-    }
+    Unit::decode(&deep_bytes, &deep_limits).expect("Raised limits should accept the deep constant");
+
+    let shallow = ConstValueBuf::from_kinds(nested_kinds(8), &UnitLimits::DEFAULT.constants)
+        .expect("Shallow constant should build");
+    let mut shallow_logic = Logic::default();
+    shallow_logic.globals.try_push(Some(shallow)).unwrap();
+    let shallow_unit = Unit::from_parts(shallow_logic, None).unwrap();
+    let shallow_bytes = shallow_unit
+        .encode(&UnitLimits::default())
+        .expect("Shallow unit should encode");
+    Unit::decode(&shallow_bytes, &UnitLimits::default())
+        .expect("Shallow constant should decode under default limits");
 }
 
 /// A constant function which calls itself is assembled once and recurses in the

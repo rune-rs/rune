@@ -19,6 +19,11 @@ pub struct Item {
 }
 
 impl Item {
+    /// Maximum byte length of a string component or value of an anonymous
+    /// component identifier.
+    #[doc(hidden)]
+    pub const MAX_DATA: usize = super::internal::MAX_DATA;
+
     /// Construct an [Item] corresponding to the root item.
     ///
     /// # Examples

@@ -160,7 +160,7 @@ fn initializer_of_a_script_type() {
 /// A unit read back from byte code still knows how to rebuild a script type,
 /// since the type information it is rebuilt out of travels with the unit.
 #[test]
-#[cfg(all(not(miri), feature = "byte-code"))]
+#[cfg(not(miri))]
 fn initializer_of_a_script_type_survives_byte_code() {
     with(
         r#"
@@ -169,8 +169,9 @@ fn initializer_of_a_script_type_survives_byte_code() {
         pub fn main() { P.x * 10 + P.y }
         "#,
         |unit, runtime| {
-            let bytes = musli::storage::to_vec(&*unit)?;
-            let unit = Arc::try_new(musli::storage::from_slice::<Unit>(&bytes)?)?;
+            let limits = crate::runtime::unit::UnitLimits::default();
+            let bytes = unit.encode(&limits)?;
+            let unit = Arc::try_new(Unit::decode(&bytes, &limits)?)?;
 
             let globals = Globals::new(unit.clone())?;
             let mut vm = Vm::new(runtime, unit).with_globals(globals);

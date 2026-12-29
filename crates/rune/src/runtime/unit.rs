@@ -2,39 +2,37 @@
 //!
 //! A unit consists of a sequence of instructions, and lookaside tables for
 //! metadata like function locations.
+//!
+//! Use [`Unit::encode`] and [`Unit::decode`] with explicit [`UnitLimits`] for
+//! portable, bounded, nonrecursive serialization.
 
 pub(crate) mod codec;
+mod format;
 mod storage;
+mod validate;
+
+pub use self::codec::{Endian, UnitFormatError, UnitLimits};
+pub use self::storage::EncodeError;
+pub(crate) use self::storage::{BadInstruction, BadJump, Instructions};
 
 use core::fmt;
-
-#[cfg(feature = "musli02")]
-use musli_core02::{Decode, Encode};
-#[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
 
 use crate as rune;
 use crate::alloc::prelude::*;
 use crate::alloc::{self, Box, String, Vec};
 use crate::hash;
-use crate::runtime::{
-    Address, Call, ConstValue, ConstValueBuf, DebugInfo, Inst, Rtti, StaticString,
-};
+#[cfg(any(feature = "cli", feature = "emit"))]
+use crate::runtime::Inst;
+use crate::runtime::{Address, Call, ConstValue, ConstValueBuf, DebugInfo, Rtti, StaticString};
 use crate::sync::Arc;
 use crate::Hash;
-
-pub(crate) use self::storage::{BadInstruction, BadJump};
-pub use self::storage::{EncodeError, Instructions};
 
 /// Instructions and debug info from a single compilation.
 ///
 /// See [`rune::prepare`] for more.
 #[derive(Debug, TryClone, Default)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
 pub struct Unit {
     /// The information needed to execute the program.
-    #[cfg_attr(feature = "serde", serde(flatten))]
     logic: Logic,
     /// Debug info if available for unit.
     debug: Option<Box<DebugInfo>>,
@@ -44,12 +42,6 @@ assert_impl!(Unit: Send + Sync);
 
 /// Instructions from a single source file.
 #[derive(Debug, TryClone, Default)]
-#[cfg_attr(
-    feature = "serde",
-    derive(Serialize, Deserialize),
-    serde(rename = "Unit")
-)]
-#[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
 pub struct Logic {
     /// Storage for the unit.
     pub(crate) storage: Instructions,
@@ -309,8 +301,6 @@ impl Unit {
 
 /// The kind and necessary information on registered functions.
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
 pub(crate) enum UnitFn {
     /// Instruction offset of a function inside of the unit.
     Offset {

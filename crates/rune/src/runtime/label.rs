@@ -4,15 +4,11 @@ use core::cell::Cell;
 use core::fmt;
 use core::num::NonZeroUsize;
 
+use rust_alloc::rc::Rc;
+
 use crate as rune;
 use crate::alloc::borrow::Cow;
 use crate::alloc::prelude::*;
-use rust_alloc::rc::Rc;
-
-#[cfg(feature = "musli02")]
-use musli_core02::{Decode, Encode};
-#[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
 
 /// A label that can be jumped to.
 #[derive(Debug, TryClone)]
@@ -75,8 +71,6 @@ impl fmt::Display for Label {
 
 /// A label that can be jumped to.
 #[derive(Debug, TryClone, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
 pub struct DebugLabel {
     /// The name of the label.
     name: Cow<'static, str>,
@@ -87,6 +81,34 @@ pub struct DebugLabel {
 }
 
 impl DebugLabel {
+    /// Construct a debug label from its decoded parts.
+    #[inline]
+    pub(crate) fn from_parts(
+        name: Cow<'static, str>,
+        index: usize,
+        jump: Option<NonZeroUsize>,
+    ) -> Self {
+        Self { name, index, jump }
+    }
+
+    /// Label name.
+    #[inline]
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Label index.
+    #[inline]
+    pub(crate) fn index(&self) -> usize {
+        self.index
+    }
+
+    /// Raw stored jump slot (`offset + 1`).
+    #[inline]
+    pub(crate) fn raw_jump(&self) -> Option<NonZeroUsize> {
+        self.jump
+    }
+
     /// Get jump.
     #[inline]
     pub(crate) fn jump(&self) -> Option<usize> {
