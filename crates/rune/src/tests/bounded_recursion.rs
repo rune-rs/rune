@@ -28,7 +28,7 @@ use rust_alloc::string::String;
 
 use crate::diagnostics::{Diagnostic, FatalDiagnosticKind};
 use crate::macros::{quote, MacroContext, TokenStream};
-use crate::runtime::ConstValueBuf;
+use crate::runtime::{ConstLimits, ConstValueBuf};
 use crate::{SourceId, Unit, VmError};
 
 /// How deep the chains built below are.
@@ -462,12 +462,14 @@ fn nested_kinds(depth: usize) -> alloc::Vec<runtime::ConstNodeKind> {
 /// found out about by overflowing.
 #[test]
 fn a_deep_constant_is_not_read_back() {
-    let error = ConstValueBuf::from_kinds(nested_kinds(4000)).expect_err("Should exceed the limit");
+    let error = ConstValueBuf::from_kinds(nested_kinds(4000), &ConstLimits::DEFAULT)
+        .expect_err("Should exceed the limit");
 
     assert!(error.to_string().contains("nested too deeply"), "{error}");
 
     // Within the limit it is read back as it was written.
-    let value = ConstValueBuf::from_kinds(nested_kinds(8)).expect("Should be read back");
+    let value = ConstValueBuf::from_kinds(nested_kinds(8), &ConstLimits::DEFAULT)
+        .expect("Should be read back");
     assert_eq!(value.as_nodes().len(), 8);
 }
 
@@ -518,7 +520,7 @@ fn a_constant_which_is_not_a_tree_is_not_read_back() {
 
     for kinds in cases {
         let len = kinds.len();
-        ConstValueBuf::from_kinds(kinds)
+        ConstValueBuf::from_kinds(kinds, &ConstLimits::DEFAULT)
             .map(|_| ())
             .expect_err(&rust_alloc::format!("Array of {len} should be refused"));
     }

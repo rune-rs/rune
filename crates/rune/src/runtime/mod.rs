@@ -48,6 +48,9 @@ pub use self::bytes::{bytes_slice_index_get, Bytes};
 mod call;
 pub use self::call::Call;
 
+mod const_limits;
+pub use self::const_limits::ConstLimits;
+
 mod const_value;
 #[doc(hidden)]
 pub use self::const_value::ToConstValue;
