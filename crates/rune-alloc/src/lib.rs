@@ -121,9 +121,6 @@ pub mod callable;
 #[doc(hidden)]
 pub mod slice;
 
-#[cfg(feature = "musli02")]
-mod musli;
-
 pub mod limit;
 
 #[cfg(test)]

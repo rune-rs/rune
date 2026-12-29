@@ -1,7 +1,9 @@
-//! Low-level byte encoding primitives, endianness helpers, and opaque errors
-//! for bytecode instructions.
+//! Container codec primitives, endianness handling, limits, memory accounting,
+//! and opaque error type.
 
+mod collections;
 mod instructions;
+mod metadata;
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -11,22 +13,23 @@ use core::num::{NonZeroU32, NonZeroUsize};
 use crate::alloc::{self, Vec};
 use crate::runtime::format::Flags;
 use crate::runtime::inst::OpCode;
-use crate::runtime::{Address, Output, Type};
+use crate::runtime::{Address, ConstLimits, Output, Type};
 use crate::Hash;
+
+pub(crate) use self::collections::{read_str, write_str};
 
 /// Byte order used to encode multi-byte operands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Endian {
+pub enum Endian {
     /// Little-endian byte order.
     Little,
     /// Big-endian byte order.
     Big,
 }
 
-#[allow(dead_code)]
 impl Endian {
     /// Native byte order of the host target.
-    pub(crate) const NATIVE: Self = if cfg!(target_endian = "big") {
+    pub const NATIVE: Self = if cfg!(target_endian = "big") {
         Self::Big
     } else {
         Self::Little
@@ -49,8 +52,9 @@ impl Endian {
         }
     }
 
+    /// Return the opposite byte order.
     #[inline(always)]
-    pub(crate) const fn opposite(self) -> Self {
+    pub const fn opposite(self) -> Self {
         match self {
             Self::Little => Self::Big,
             Self::Big => Self::Little,
@@ -60,7 +64,7 @@ impl Endian {
 
 /// Error raised when encoding or decoding a [`Unit`][super::Unit].
 #[derive(Debug)]
-pub(crate) struct UnitFormatError {
+pub struct UnitFormatError {
     kind: ErrorKind,
 }
 
@@ -96,29 +100,25 @@ impl UnitFormatError {
 
     /// Returns `true` if the payload or structure was invalid.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn is_invalid(&self) -> bool {
+    pub fn is_invalid(&self) -> bool {
         matches!(self.kind, ErrorKind::Invalid { .. })
     }
 
     /// Returns `true` if the input ended unexpectedly.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn is_truncated(&self) -> bool {
+    pub fn is_truncated(&self) -> bool {
         matches!(self.kind, ErrorKind::Truncated)
     }
 
     /// Returns `true` if a configured limit or integer bound was exceeded.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn is_limit(&self) -> bool {
+    pub fn is_limit(&self) -> bool {
         matches!(self.kind, ErrorKind::Limit { .. })
     }
 
     /// Returns `true` if memory allocation failed.
     #[inline]
-    #[allow(dead_code)]
-    pub(crate) fn is_alloc(&self) -> bool {
+    pub fn is_alloc(&self) -> bool {
         matches!(self.kind, ErrorKind::Alloc { .. })
     }
 }
@@ -163,6 +163,82 @@ impl core::error::Error for UnitFormatError {
     }
 }
 
+/// Resource limits for unit encoding and decoding.
+///
+/// The memory budget conservatively bounds cumulative allocation requests,
+/// including temporary sorting and validation buffers. Caller-owned input
+/// bytes, the existing unit, and allocator bookkeeping are excluded.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct UnitLimits {
+    /// Maximum container size in bytes.
+    pub max_bytes: usize,
+    /// Maximum cumulative allocation budget in bytes.
+    pub max_memory: usize,
+    /// Maximum entries in any collection or instruction operand count.
+    pub max_items: usize,
+    /// Limits on each constant tree.
+    pub constants: ConstLimits,
+    /// Include or decode the optional debug section.
+    pub debug: bool,
+}
+
+impl UnitLimits {
+    /// Default unit limits.
+    pub const DEFAULT: Self = Self {
+        max_bytes: 64 << 20,
+        max_memory: 256 << 20,
+        max_items: 1 << 20,
+        constants: ConstLimits::DEFAULT,
+        debug: true,
+    };
+}
+
+impl Default for UnitLimits {
+    #[inline]
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Remaining cumulative allocation budget shared across validation and codec
+/// passes.
+pub(crate) struct MemoryBudget {
+    remaining: usize,
+}
+
+impl MemoryBudget {
+    #[inline]
+    pub(crate) const fn new(limit: usize) -> Self {
+        Self { remaining: limit }
+    }
+
+    #[inline]
+    pub(crate) fn charge(&mut self, bytes: usize) -> Result<(), UnitFormatError> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes)
+            .ok_or_else(|| UnitFormatError::limit("memory budget exceeded"))?;
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn charge_array<T>(&mut self, count: usize) -> Result<(), UnitFormatError> {
+        let bytes = count
+            .checked_mul(size_of::<T>())
+            .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+        self.charge(bytes)
+    }
+}
+
+/// High-water marks observed while measuring a unit for header generation.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HighWaterMarks {
+    pub(crate) max_depth: usize,
+    pub(crate) max_nodes: usize,
+    pub(crate) max_items: usize,
+}
+
 /// Sink for writing raw bytes in a specified endianness.
 pub(crate) trait WriteBytes {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), UnitFormatError>;
@@ -192,6 +268,11 @@ impl<'a> ByteWriter<'a> {
     #[inline]
     pub(crate) fn new(bytes: &'a mut Vec<u8>) -> Self {
         Self { bytes }
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.bytes.len()
     }
 }
 
@@ -248,13 +329,11 @@ impl<'a> ReadBytes<'a> for ByteReader<'a> {
 
 /// Byte reader with an explicit runtime byte order, used for portable headers
 /// and load-time translation of foreign-endian units.
-#[allow(dead_code)]
 pub(crate) struct EndianReader<'a> {
     bytes: &'a [u8],
     endian: Endian,
 }
 
-#[allow(dead_code)]
 impl<'a> EndianReader<'a> {
     #[inline]
     pub(crate) const fn new(bytes: &'a [u8], endian: Endian) -> Self {
@@ -292,6 +371,190 @@ impl<'a> ReadBytes<'a> for EndianReader<'a> {
     }
 }
 
+enum EncoderSink<'a> {
+    Measure,
+    Write { bytes: &'a mut Vec<u8> },
+}
+
+/// Stateful container encoder that supports a zero-allocation measuring pass.
+pub(crate) struct Encoder<'a> {
+    sink: EncoderSink<'a>,
+    endian: Endian,
+    len: usize,
+    limits: &'a UnitLimits,
+    budget: &'a mut MemoryBudget,
+    marks: HighWaterMarks,
+}
+
+impl<'a> Encoder<'a> {
+    #[inline]
+    pub(crate) fn measuring(
+        endian: Endian,
+        limits: &'a UnitLimits,
+        budget: &'a mut MemoryBudget,
+    ) -> Self {
+        Self {
+            sink: EncoderSink::Measure,
+            endian,
+            len: 0,
+            limits,
+            budget,
+            marks: HighWaterMarks::default(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn writing(
+        bytes: &'a mut Vec<u8>,
+        endian: Endian,
+        limits: &'a UnitLimits,
+        budget: &'a mut MemoryBudget,
+    ) -> Self {
+        Self {
+            sink: EncoderSink::Write { bytes },
+            endian,
+            len: 0,
+            limits,
+            budget,
+            marks: HighWaterMarks::default(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_measuring(&self) -> bool {
+        matches!(self.sink, EncoderSink::Measure)
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    pub(crate) fn limits(&self) -> &UnitLimits {
+        self.limits
+    }
+
+    #[inline]
+    pub(crate) fn high_water_marks(&self) -> HighWaterMarks {
+        self.marks
+    }
+
+    #[inline]
+    pub(crate) fn charge(&mut self, bytes: usize) -> Result<(), UnitFormatError> {
+        self.budget.charge(bytes)
+    }
+
+    #[inline]
+    pub(crate) fn write_count(&mut self, count: usize) -> Result<(), UnitFormatError> {
+        if count > self.limits.max_items {
+            return Err(UnitFormatError::limit("collection exceeds max_items"));
+        }
+
+        self.marks.max_items = self.marks.max_items.max(count);
+        count.encode(self)
+    }
+
+    #[inline]
+    pub(crate) fn record_const(&mut self, depth: usize, nodes: usize) {
+        self.marks.max_depth = self.marks.max_depth.max(depth);
+        self.marks.max_nodes = self.marks.max_nodes.max(nodes);
+    }
+}
+
+impl WriteBytes for Encoder<'_> {
+    #[inline]
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), UnitFormatError> {
+        self.len = self
+            .len
+            .checked_add(bytes.len())
+            .filter(|n| *n <= self.limits.max_bytes)
+            .ok_or_else(|| UnitFormatError::limit("container exceeds max_bytes"))?;
+
+        if let EncoderSink::Write { bytes: out } = &mut self.sink {
+            out.try_extend_from_slice(bytes)?;
+        }
+
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn endian(&self) -> Endian {
+        self.endian
+    }
+}
+
+/// Stateful container decoder enforcing limits and allocation accounting.
+pub(crate) struct Decoder<'a> {
+    reader: EndianReader<'a>,
+    limits: &'a UnitLimits,
+    budget: &'a mut MemoryBudget,
+}
+
+impl<'a> Decoder<'a> {
+    #[inline]
+    pub(crate) fn new(
+        bytes: &'a [u8],
+        endian: Endian,
+        limits: &'a UnitLimits,
+        budget: &'a mut MemoryBudget,
+    ) -> Self {
+        Self {
+            reader: EndianReader::new(bytes, endian),
+            limits,
+            budget,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.reader.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn limits(&self) -> &UnitLimits {
+        self.limits
+    }
+
+    #[inline]
+    pub(crate) fn charge(&mut self, bytes: usize) -> Result<(), UnitFormatError> {
+        self.budget.charge(bytes)
+    }
+
+    #[inline]
+    pub(crate) fn charge_array<T>(&mut self, count: usize) -> Result<(), UnitFormatError> {
+        self.budget.charge_array::<T>(count)
+    }
+
+    #[inline]
+    pub(crate) fn read_count(&mut self) -> Result<usize, UnitFormatError> {
+        let count = usize::decode(self)?;
+
+        if count > self.limits.max_items {
+            return Err(UnitFormatError::limit("collection exceeds max_items"));
+        }
+
+        // Every encoded element consumes at least one byte.
+        if count > self.reader.remaining() {
+            return Err(UnitFormatError::truncated());
+        }
+
+        Ok(count)
+    }
+}
+
+impl<'a> ReadBytes<'a> for Decoder<'a> {
+    #[inline]
+    fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], UnitFormatError> {
+        self.reader.read_bytes(len)
+    }
+
+    #[inline(always)]
+    fn endian(&self) -> Endian {
+        self.reader.endian()
+    }
+}
+
 /// Fixed-schema encoding for instruction operands (no allocations or limits).
 pub(crate) trait FixedEncode {
     fn encode_fixed<W>(&self, writer: &mut W) -> Result<(), UnitFormatError>
@@ -306,6 +569,16 @@ pub(crate) trait FixedDecode: Sized {
     fn decode_fixed<'a, R>(reader: &mut R) -> Result<Self, UnitFormatError>
     where
         R: ReadBytes<'a>;
+}
+
+/// Container-level encoding with limit checks and allocation accounting.
+pub(crate) trait Encode {
+    fn encode(&self, encoder: &mut Encoder<'_>) -> Result<(), UnitFormatError>;
+}
+
+/// Container-level decoding with limit checks and allocation accounting.
+pub(crate) trait Decode: Sized {
+    fn decode(decoder: &mut Decoder<'_>) -> Result<Self, UnitFormatError>;
 }
 
 macro_rules! fixed_int {
@@ -345,6 +618,26 @@ macro_rules! fixed_int {
                         Endian::Little => Self::from_le_bytes(array),
                         Endian::Big => Self::from_be_bytes(array),
                     })
+                }
+            }
+        )*
+    };
+}
+
+macro_rules! forward_fixed {
+    ($($ty:ty),* $(,)?) => {
+        $(
+            impl Encode for $ty {
+                #[inline]
+                fn encode(&self, encoder: &mut Encoder<'_>) -> Result<(), UnitFormatError> {
+                    self.encode_fixed(encoder)
+                }
+            }
+
+            impl Decode for $ty {
+                #[inline]
+                fn decode(decoder: &mut Decoder<'_>) -> Result<Self, UnitFormatError> {
+                    Self::decode_fixed(decoder)
                 }
             }
         )*
@@ -414,9 +707,97 @@ macro_rules! fixed_enum {
     };
 }
 
+macro_rules! codec_struct {
+    (
+        $ty:ty {
+            $( $field:ident ),* $(,)?
+        }
+    ) => {
+        impl Encode for $ty {
+            fn encode(&self, encoder: &mut Encoder<'_>) -> Result<(), UnitFormatError> {
+                $(
+                    self.$field.encode(encoder)?;
+                )*
+                Ok(())
+            }
+        }
+
+        impl Decode for $ty {
+            fn decode(decoder: &mut Decoder<'_>) -> Result<Self, UnitFormatError> {
+                Ok(Self {
+                    $(
+                        $field: Decode::decode(decoder)?,
+                    )*
+                })
+            }
+        }
+    };
+}
+
+macro_rules! codec_enum {
+    (
+        $ty:ty {
+            $( $tag:literal => $variant:ident $( ( $( $tup:ident ),* ) )? $( { $( $field:ident ),* $(,)? } )? ),* $(,)?
+        }
+    ) => {
+        impl Encode for $ty {
+            fn encode(&self, encoder: &mut Encoder<'_>) -> Result<(), UnitFormatError> {
+                match self {
+                    $(
+                        Self::$variant $( ( $( $tup ),* ) )? $( { $( $field ),* } )? => {
+                            ($tag as u8).encode(encoder)?;
+                            $( $( $tup.encode(encoder)?; )* )?
+                            $( $( $field.encode(encoder)?; )* )?
+                            Ok(())
+                        }
+                    )*
+                }
+            }
+        }
+
+        impl Decode for $ty {
+            fn decode(decoder: &mut Decoder<'_>) -> Result<Self, UnitFormatError> {
+                let tag = u8::decode(decoder)?;
+
+                match tag {
+                    $(
+                        $tag => Ok(Self::$variant $( ( $( { let _ = stringify!($tup); Decode::decode(decoder)? } ),* ) )? $( { $( $field: Decode::decode(decoder)? ),* } )?),
+                    )*
+                    _ => Err(UnitFormatError::invalid(concat!(
+                        "invalid ",
+                        stringify!($ty),
+                        " tag"
+                    ))),
+                }
+            }
+        }
+    };
+}
+
+pub(crate) use codec_enum;
+pub(crate) use codec_struct;
 pub(crate) use fixed_enum;
 
 fixed_int!(u16, u32, u64, i64, f64);
+forward_fixed!(
+    u8,
+    u16,
+    u32,
+    u64,
+    i64,
+    f64,
+    usize,
+    bool,
+    char,
+    Hash,
+    Type,
+    Address,
+    Output,
+    NonZeroU32,
+    NonZeroUsize,
+    Ordering,
+    crate::runtime::Call,
+);
 
 impl FixedEncode for u8 {
     #[inline(always)]
@@ -568,6 +949,36 @@ where
     {
         if bool::decode_fixed(reader)? {
             Ok(Some(T::decode_fixed(reader)?))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+impl<T> Encode for Option<T>
+where
+    T: Encode,
+{
+    #[inline]
+    fn encode(&self, encoder: &mut Encoder<'_>) -> Result<(), UnitFormatError> {
+        match self {
+            Some(value) => {
+                true.encode(encoder)?;
+                value.encode(encoder)
+            }
+            None => false.encode(encoder),
+        }
+    }
+}
+
+impl<T> Decode for Option<T>
+where
+    T: Decode,
+{
+    #[inline]
+    fn decode(decoder: &mut Decoder<'_>) -> Result<Self, UnitFormatError> {
+        if bool::decode(decoder)? {
+            Ok(Some(T::decode(decoder)?))
         } else {
             Ok(None)
         }

@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use because::Context as _;
@@ -9,6 +9,7 @@ use crate::alloc::{Vec, VecDeque};
 use crate::cli::error::{Error, Message, Result};
 use crate::cli::{visitor, Io, SharedFlags};
 use crate::compile::FileSourceLoader;
+use crate::runtime::unit::UnitLimits;
 use crate::sync::Arc;
 use crate::{Context, Diagnostics, Hash, ItemBuf, Options, Source, Sources, Unit};
 
@@ -37,26 +38,15 @@ pub(super) fn load(
     sources.insert(source)?;
     super::insert_declarations(&mut sources, declarations)?;
 
+    let mut limits = UnitLimits::default();
+    limits.constants.max_depth = options.max_const_depth;
+    limits.constants.max_nodes = options.max_const_size;
+
     let use_cache = options.bytecode && should_cache_be_used(path, &bytecode_path)?;
 
     // TODO: how do we deal with tests discovery for bytecode loading
     let maybe_unit = if use_cache {
-        let f = fs::read(&bytecode_path)?;
-
-        match musli::storage::from_slice::<Unit>(&f[..]) {
-            Ok(unit) => {
-                tracing::trace!("Using cache: {}", bytecode_path.display());
-                Some(Arc::try_new(unit)?)
-            }
-            Err(_error) => {
-                tracing::error!(
-                    "Failed to deserialize: {}: {}",
-                    bytecode_path.display(),
-                    _error
-                );
-                None
-            }
-        }
+        load_cached_unit(&bytecode_path, &limits)?
     } else {
         None
     };
@@ -88,8 +78,9 @@ pub(super) fn load(
 
             if options.bytecode {
                 tracing::trace!("serializing cache: {}", bytecode_path.display());
-                let f = fs::File::create(&bytecode_path)?;
-                musli::storage::to_writer(f, &unit)?;
+                let bytes = unit.encode(&limits)?;
+                let mut file = fs::File::create(&bytecode_path)?;
+                file.write_all(&bytes)?;
             }
 
             (Arc::try_new(unit)?, functions.into_functions())
@@ -101,6 +92,59 @@ pub(super) fn load(
         sources,
         functions,
     })
+}
+
+/// Read and decode a cached `.rnc` unit, returning `Ok(None)` when the cache
+/// exceeds limits, changed while reading, or fails validation so the caller can
+/// rebuild it cleanly.
+fn load_cached_unit(path: &Path, limits: &UnitLimits) -> Result<Option<Arc<Unit>>> {
+    let file = fs::File::open(path)?;
+    let max_file_size = limits.max_bytes.min(limits.max_memory);
+    let size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+
+    if size > max_file_size {
+        tracing::warn!(
+            "Ignoring oversized cache: {} ({size} bytes exceeds limit {max_file_size})",
+            path.display(),
+        );
+        return Ok(None);
+    }
+
+    let mut bytes = Vec::try_with_capacity(size)?;
+    let limit = u64::try_from(size)
+        .ok()
+        .and_then(|n| n.checked_add(1))
+        .unwrap_or(u64::MAX);
+    let mut reader = file.take(limit);
+    bytes.try_resize(size, 0)?;
+
+    #[cfg_attr(not(feature = "tracing"), allow(unused_variables))]
+    if let Err(error) = reader.read_exact(&mut bytes) {
+        tracing::warn!("Failed to read cache: {}: {error}", path.display());
+        return Ok(None);
+    }
+
+    let mut extra = [0u8; 1];
+
+    if reader.read(&mut extra)? != 0 {
+        tracing::warn!("Ignoring cache that grew while reading: {}", path.display(),);
+        return Ok(None);
+    }
+
+    let mut decode_limits = *limits;
+    decode_limits.max_memory = limits.max_memory.saturating_sub(bytes.capacity());
+
+    match Unit::decode(&bytes, &decode_limits) {
+        Ok(unit) => {
+            tracing::trace!("Using cache: {}", path.display());
+            Ok(Some(Arc::try_new(unit)?))
+        }
+        #[cfg_attr(not(feature = "tracing"), allow(unused_variables))]
+        Err(error) => {
+            tracing::error!("Failed to deserialize: {}: {error}", path.display());
+            Ok(None)
+        }
+    }
 }
 
 /// Test if path `a` is newer than path `b`.

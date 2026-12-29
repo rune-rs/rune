@@ -42,7 +42,7 @@ pub(super) fn read_tag(content: &[u8]) -> (Tag, usize) {
 /// An item is a sequence of components. An identifier is a single tag, while a
 /// crate or a string is a tag, followed by that many bytes of UTF-8, followed
 /// by the same tag again so that it can be read from the back.
-#[cfg(any(feature = "musli02", test))]
+#[cfg(test)]
 pub(super) fn validate(mut content: &[u8]) -> bool {
     while !content.is_empty() {
         let Some((head_tag, rest)) = content.split_at_checked(TAG_BYTES) else {

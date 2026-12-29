@@ -196,7 +196,7 @@ fn a_size_hint_carried_by_a_unit_does_not_decide_what_is_reserved() {
         Kind::StringConcat {
             addr: Address::new(0),
             len: 1,
-            size_hint: usize::MAX / 2,
+            size_hint: u32::MAX as usize,
             out: Output::keep(1),
         },
         Kind::Return {

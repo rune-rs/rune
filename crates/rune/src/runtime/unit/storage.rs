@@ -2,11 +2,6 @@ use core::fmt;
 #[cfg(feature = "cli")]
 use core::mem::size_of;
 
-#[cfg(feature = "musli02")]
-use musli_core02::{Decode, Encode};
-#[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
-
 use crate as rune;
 use crate::alloc::prelude::*;
 use crate::alloc::{self, Vec};
@@ -17,12 +12,6 @@ use super::codec::{ByteReader, ByteWriter, UnitFormatError};
 /// Compact native-endian bytecode stream with an instruction-boundary table for
 /// diagnostics and validation.
 #[derive(Debug, TryClone, Default)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(
-    feature = "musli02",
-    derive(Decode, Encode),
-    musli(crate = musli_core02)
-)]
 pub struct Instructions {
     bytes: Vec<u8>,
     offsets: Vec<u32>,
@@ -77,21 +66,18 @@ impl Instructions {
 
     /// Number of instructions stored.
     #[inline]
-    #[allow(dead_code)]
     pub(crate) fn len(&self) -> usize {
         self.offsets.len()
     }
 
     /// Raw native-endian instruction bytes.
     #[inline]
-    #[allow(dead_code)]
     pub(crate) fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
 
     /// Construct from pre-validated native-endian bytes and boundary offsets.
     #[inline]
-    #[allow(dead_code)]
     pub(crate) fn from_parts(bytes: Vec<u8>, offsets: Vec<u32>) -> Self {
         Self { bytes, offsets }
     }
@@ -130,6 +116,7 @@ impl Instructions {
     }
 
     /// Iterate over all `(byte_ip, inst)` pairs in order.
+    #[cfg(any(feature = "emit", test))]
     #[inline]
     pub(crate) fn iter(&self) -> impl Iterator<Item = (usize, Inst)> + '_ {
         let mut reader = ByteReader::new(&self.bytes);
@@ -160,7 +147,6 @@ impl Instructions {
 
     /// Returns `true` if `offset` points at the start of an instruction.
     #[inline]
-    #[allow(dead_code)]
     pub(crate) fn is_valid_offset(&self, offset: usize) -> bool {
         u32::try_from(offset).is_ok_and(|target| self.offsets.binary_search(&target).is_ok())
     }

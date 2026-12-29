@@ -55,6 +55,7 @@ mod benchmarks {
     pub mod brainfuck;
     pub mod external_functions;
     pub mod fib;
+    pub mod unit_encoding;
 }
 
 criterion::criterion_main! {
@@ -66,4 +67,5 @@ criterion::criterion_main! {
     benchmarks::brainfuck::benches,
     benchmarks::fib::benches,
     benchmarks::external_functions::benches,
+    benchmarks::unit_encoding::benches,
 }

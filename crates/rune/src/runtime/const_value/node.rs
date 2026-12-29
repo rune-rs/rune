@@ -11,13 +11,8 @@
 //! out by surviving.
 
 use core::fmt;
-use core::mem::take;
+use core::mem::{size_of, take};
 use core::ops::{Deref, DerefMut};
-
-#[cfg(feature = "musli02")]
-use musli_core02::{Decode, Encode};
-#[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
 
 use crate::alloc::prelude::*;
 use crate::alloc::{self, Box, Vec};
@@ -55,8 +50,6 @@ pub(crate) struct ConstNode {
 /// Only the counts are stored - which nodes are a node's children is decided by
 /// where they are, which is what makes the array a tree.
 #[derive(Debug, TryClone)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
 pub(crate) enum ConstNodeKind {
     /// An inline constant value.
     Inline(#[try_clone(copy)] Inline),
@@ -522,6 +515,14 @@ impl ConstValueBuf {
         })
     }
 
+    /// Upper bound on temporary and output allocations made by
+    /// [`ConstValueBuf::from_kinds`] for `len` nodes, excluding the input slice.
+    #[inline]
+    pub(crate) fn from_kinds_scratch_bytes(len: usize) -> Option<usize> {
+        let per_node = (2 * size_of::<(u32, u32)>()).checked_add(size_of::<ConstNode>())?;
+        len.checked_mul(per_node)
+    }
+
     /// Build one from the kinds an array is made of, working out the shape and
     /// checking that it is a tree within the limits.
     ///
@@ -581,94 +582,6 @@ impl DerefMut for ConstValueBuf {
         let nodes = self.nodes.as_mut_slice();
         // SAFETY: `ConstValue` is `#[repr(transparent)]` over `[ConstNode]`.
         unsafe { &mut *(nodes as *mut [ConstNode] as *mut ConstValue) }
-    }
-}
-
-/// A constant is written down as the kinds its nodes are, since the shape is
-/// worked out from them again when it is read back - so there is nothing for a
-/// size written down to disagree with.
-#[cfg(feature = "serde")]
-impl Serialize for ConstValueBuf {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeSeq;
-
-        let mut seq = serializer.serialize_seq(Some(self.nodes.as_slice().len()))?;
-
-        for kind in self.kinds() {
-            seq.serialize_element(kind)?;
-        }
-
-        seq.end()
-    }
-}
-
-/// Reading a constant back checks that what was written down is a tree, and
-/// that it is one within the limits, before anything walks it.
-#[cfg(feature = "serde")]
-impl<'de> Deserialize<'de> for ConstValueBuf {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        use serde::de::Error;
-
-        let kinds = Vec::<ConstNodeKind>::deserialize(deserializer)?;
-        ConstValueBuf::from_kinds(kinds, &ConstLimits::DEFAULT).map_err(D::Error::custom)
-    }
-}
-
-#[cfg(feature = "musli02")]
-impl<M> Encode<M> for ConstValueBuf
-where
-    ConstNodeKind: Encode<M>,
-{
-    type Encode = Self;
-
-    const IS_BITWISE_ENCODE: bool = false;
-
-    #[inline]
-    fn encode<E>(&self, encoder: E) -> Result<(), E::Error>
-    where
-        E: musli_core02::en::Encoder<Mode = M>,
-    {
-        use musli_core02::en::{Encoder, SequenceEncoder};
-
-        encoder.encode_sequence_fn(self.nodes.as_slice().len(), |seq| {
-            for kind in self.kinds() {
-                seq.encode_next()?.encode(kind)?;
-            }
-
-            Ok(())
-        })
-    }
-
-    #[inline]
-    fn as_encode(&self) -> &Self::Encode {
-        self
-    }
-}
-
-#[cfg(feature = "musli02")]
-impl<'de, M, A> Decode<'de, M, A> for ConstValueBuf
-where
-    A: musli_core02::Allocator,
-    ConstNodeKind: Decode<'de, M, A>,
-{
-    const IS_BITWISE_DECODE: bool = false;
-
-    #[inline]
-    fn decode<D>(decoder: D) -> Result<Self, D::Error>
-    where
-        D: musli_core02::de::Decoder<'de, Mode = M, Allocator = A>,
-    {
-        use musli_core02::Context;
-
-        let cx = decoder.cx();
-        let kinds = decoder.decode::<Vec<ConstNodeKind>>()?;
-        ConstValueBuf::from_kinds(kinds, &ConstLimits::DEFAULT).map_err(|error| cx.custom(error))
     }
 }
 

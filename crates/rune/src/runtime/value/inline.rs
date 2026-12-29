@@ -3,11 +3,6 @@ use core::cmp::Ordering;
 use core::fmt;
 use core::hash::Hash as _;
 
-#[cfg(feature = "musli02")]
-use musli_core02::{Decode, Encode};
-#[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
-
 use crate as rune;
 use crate::runtime::{
     Hasher, OwnedTuple, Protocol, RuntimeError, Type, TypeInfo, VmErrorKind, VmIntegerRepr,
@@ -16,8 +11,6 @@ use crate::{Hash, TypeHash};
 
 /// An inline value.
 #[derive(Clone, Copy)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02))]
 pub enum Inline {
     /// An empty value.
     ///
@@ -42,11 +35,7 @@ pub enum Inline {
     /// A type hash. Describes a type in the virtual machine.
     Type(Type),
     /// Ordering.
-    Ordering(
-        #[cfg_attr(feature = "musli02", musli(with = crate::musli::ordering))]
-        #[cfg_attr(feature = "serde", serde(with = "crate::serde::ordering"))]
-        Ordering,
-    ),
+    Ordering(Ordering),
     /// A type hash.
     Hash(Hash),
 }

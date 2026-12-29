@@ -5,8 +5,6 @@
 use core::fmt;
 use core::ops;
 
-#[cfg(feature = "musli02")]
-use musli_core02::{Decode, Encode};
 #[cfg(feature = "serde")]
 use serde::de;
 #[cfg(feature = "serde")]
@@ -33,10 +31,8 @@ use super::{
 /// assert_eq!(bytes, b"abcd");
 /// ```
 #[derive(Any, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "musli02", derive(Decode, Encode), musli(crate = musli_core02, transparent))]
 #[rune(item = ::std::bytes)]
 pub struct Bytes {
-    #[cfg_attr(feature = "musli02", musli(bytes))]
     bytes: Vec<u8>,
 }
 

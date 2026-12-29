@@ -193,7 +193,6 @@ pub enum Message {
     /// Running test.
     #[message("Running test")]
     RunningTest,
-    #[cfg(test)]
     /// Serializing.
     #[message("Serializing")]
     Serializing,
@@ -228,8 +227,7 @@ enum Source {
     AnySequenceTake(runtime::AnySequenceTakeError),
     #[cfg(test)]
     SerdeJson(serde_json::Error),
-    #[cfg(all(test, feature = "byte-code"))]
-    MusliStorage(musli::storage::Error),
+    UnitFormat(runtime::unit::UnitFormatError),
 }
 
 macro_rules! from {
@@ -276,8 +274,7 @@ from! {
     runtime::AnySequenceTakeError => AnySequenceTake, AccessingValue;
     #[cfg(test)]
     serde_json::Error => SerdeJson, Serializing;
-    #[cfg(all(test, feature = "byte-code"))]
-    musli::storage::Error => MusliStorage, Serializing;
+    runtime::unit::UnitFormatError => UnitFormat, Serializing;
 }
 
 impl From<&'static str> for Error {

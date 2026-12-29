@@ -1,7 +1,8 @@
 prelude!();
 
 use crate::item::{Component, ComponentRef};
-use crate::runtime::DebugInfo;
+use crate::runtime::unit::UnitLimits;
+use crate::Unit;
 
 /// An item which cannot be read back makes everything holding one, such as the
 /// debug information of a unit, write-only.
@@ -50,7 +51,7 @@ fn owned_and_borrowed_components_serialize_alike() -> Result<()> {
 /// Debug information holds the paths of functions and statics, which have to
 /// survive being cached alongside a unit.
 #[test]
-fn debug_info_round_trips_through_serde() -> Result<()> {
+fn debug_info_round_trips_through_unit_format() -> Result<()> {
     let context = Context::with_default_modules()?;
 
     let mut sources = crate::sources! {
@@ -84,14 +85,18 @@ fn debug_info_round_trips_through_serde() -> Result<()> {
     assert!(!debug_info.functions.is_empty());
     assert!(!debug_info.globals.is_empty());
 
-    let json = serde_json::to_string(debug_info)?;
-    let read = serde_json::from_str::<DebugInfo>(&json)?;
+    let limits = UnitLimits::default();
+    let bytes = unit.encode(&limits)?;
+    let decoded = Unit::decode(&bytes, &limits)?;
+    let read = decoded
+        .debug_info()
+        .expect("Decoded unit should have debug information");
 
     for (hash, signature) in &debug_info.functions {
         let other = read.functions.get(hash).expect("Function should be kept");
         assert_eq!(other.path, signature.path);
     }
 
-    assert_eq!(serde_json::to_string(&read)?, json);
+    assert_eq!(decoded.encode(&limits)?, bytes);
     Ok(())
 }

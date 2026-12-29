@@ -904,11 +904,6 @@ pub mod __priv {
     }
 }
 
-#[cfg(feature = "musli02")]
-mod musli;
-#[cfg(feature = "serde")]
-mod serde;
-
 #[cfg(test)]
 mod tests;
 

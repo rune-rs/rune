@@ -95,7 +95,7 @@ pub(super) enum Source {
     Build(BuildError),
     Workspace(workspace::BuildError),
     WorkspaceEmit(workspace::EmitError),
-    Storage(musli::storage::Error),
+    Storage(runtime::unit::UnitFormatError),
     Doc(crate::doc::Error),
     Find(workspace::FindError),
     #[source(no_from)]
@@ -134,7 +134,7 @@ from! {
     BuildError => Build, Building;
     workspace::BuildError => Workspace, BuildingWorkspace;
     workspace::EmitError => WorkspaceEmit, EmittingDiagnostics;
-    musli::storage::Error => Storage, EncodingByteCode;
+    runtime::unit::UnitFormatError => Storage, EncodingByteCode;
 }
 
 #[cfg(test)]

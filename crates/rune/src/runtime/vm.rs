@@ -3368,13 +3368,13 @@ impl Vm {
 
             macro_rules! decode_body {
                 ($body:ty) => {{
-                    let body = <$body as inst::InstBody>::decode_body(&mut cursor)
-                        .map_err(|_| super::unit::BadInstruction { ip: self.ip })?;
-                    let inst_len = start_remaining.wrapping_sub(cursor.remaining());
-                    tracing::trace!(ip = ?self.ip, ?op, ?body);
-                    self.ip = self.ip.wrapping_add(inst_len);
-                    self.last_ip_len = inst_len as u8;
-                    body
+                    decode_body::<$body>(
+                        &mut cursor,
+                        &mut self.ip,
+                        &mut self.last_ip_len,
+                        op,
+                        start_remaining,
+                    )?
                 }};
             }
 
@@ -3728,6 +3728,25 @@ impl TryClone for CallFrame {
     fn try_clone(&self) -> alloc::Result<Self> {
         Ok(*self)
     }
+}
+
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn decode_body<B>(
+    cursor: &mut super::unit::codec::ByteReader<'_>,
+    ip: &mut usize,
+    last_ip_len: &mut u8,
+    #[allow(unused_variables)] op: inst::OpCode,
+    start_remaining: usize,
+) -> Result<B, super::unit::BadInstruction>
+where
+    B: inst::InstBody + core::fmt::Debug,
+{
+    let body = B::decode_body(cursor).map_err(|_| super::unit::BadInstruction { ip: *ip })?;
+    let inst_len = start_remaining.wrapping_sub(cursor.remaining());
+    tracing::trace!(ip = ?*ip, ?op, ?body);
+    *ip = ip.wrapping_add(inst_len);
+    *last_ip_len = inst_len as u8;
+    Ok(body)
 }
 
 /// Clear stack on drop.
