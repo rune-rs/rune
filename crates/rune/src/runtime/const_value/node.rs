@@ -738,13 +738,6 @@ impl ConstBuilder {
         }
     }
 
-    /// How many nodes have been appended so far, which is what
-    /// [`MAX_CONST_SIZE`] is measured against.
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.nodes.len()
-    }
-
     /// Say that a subtree of `height` is complete at the level being built.
     #[inline]
     fn record(&mut self, height: u32) {
