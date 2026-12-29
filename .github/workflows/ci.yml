@@ -218,6 +218,15 @@ jobs:
     - run: cargo run --release --bin rune -- check --all-targets
     - run: cargo run --release --bin rune -- test --all-targets -O test-std=true
 
+  scaling:
+    runs-on: ubuntu-latest
+    needs: basics
+    steps:
+    - uses: actions/checkout@v7
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
+    - run: cargo test --release -p rune --features fmt --test scaling -- --ignored --test-threads=1 --nocapture
+
   hegel_tests:
     runs-on: ubuntu-latest
     continue-on-error: true
