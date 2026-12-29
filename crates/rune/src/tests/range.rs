@@ -52,3 +52,31 @@ fn unsupported_iter_range() {
         }
     );
 }
+
+/// Stepping past the last value of a `start..` range used to panic in Rust for
+/// characters, and for integers when overflow checks are enabled. Without them
+/// an integer range started over from its smallest value.
+#[test]
+fn range_from_reports_an_overflow() {
+    assert_vm_error!(r"('\u{10ffff}'..).iter().take(2).collect::<Vec>()", Overflow => {});
+    assert_vm_error!("(i64::MAX..).iter().take(2).collect::<Vec>()", Overflow => {});
+    assert_vm_error!("(u64::MAX..).iter().take(2).collect::<Vec>()", Overflow => {});
+    assert_vm_error!("for _ in i64::MAX.. {}", Overflow => {});
+    assert_vm_error!("(i64::MAX..).iter().nth(1)", Overflow => {});
+}
+
+/// The last value itself is part of the range.
+#[test]
+fn range_from_includes_the_last_value() {
+    let out: Vec<char> = rune!(('\u{10fffe}'..).iter().take(2).collect::<Vec>());
+    assert_eq!(out, ['\u{10fffe}', '\u{10ffff}']);
+
+    let out: Vec<i64> = rune!((9223372036854775806..).iter().take(2).collect::<Vec>());
+    assert_eq!(out, [i64::MAX - 1, i64::MAX]);
+
+    let out: Vec<u64> = rune!((u64::MAX..).iter().take(1).collect::<Vec>());
+    assert_eq!(out, [u64::MAX]);
+
+    let out: Vec<char> = rune!(('\u{d7ff}'..).iter().take(2).collect::<Vec>());
+    assert_eq!(out, ['\u{d7ff}', '\u{e000}']);
+}
