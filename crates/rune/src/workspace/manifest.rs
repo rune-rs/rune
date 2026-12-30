@@ -627,7 +627,14 @@ impl<'a> Loader<'a> {
                 continue;
             };
 
-            let dir = path.to_path(root);
+            // The root of a dependency is canonical, which on Windows is a
+            // `\\?\` path. Windows does not resolve `..` in those, so do it here.
+            let dir = if cfg!(windows) && root.is_absolute() {
+                path.to_logical_path(root)
+            } else {
+                path.to_path(root)
+            };
+
             let manifest = dir.join(MANIFEST_FILE);
 
             if !manifest.is_file() {
