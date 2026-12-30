@@ -1775,21 +1775,33 @@ impl MaybeTypeOf for Value {
 /// reports running into the limit rather than working around it.
 ///
 /// See the `dismantle` module for how the graph is walked.
+impl Value {
+    /// Test whether dropping this value requires dismantling child values.
+    #[inline(always)]
+    pub(crate) fn needs_dismantle(&self) -> bool {
+        match &self.repr {
+            Repr::Inline(..) => false,
+            Repr::Dynamic(seq) => seq.is_last_owner(),
+            Repr::Any(any) => any.needs_dismantle(),
+        }
+    }
+}
+
 impl Drop for Value {
     #[inline]
     fn drop(&mut self) {
-        // Values which cannot contain other values are the common case and are
-        // dropped in place.
-        if matches!(self.repr, Repr::Inline(..)) {
+        if !self.needs_dismantle() {
             return;
         }
 
-        let repr = replace(&mut self.repr, Repr::Inline(Inline::Empty));
-
-        // Few enough values wait without allocating, so an ordinary value costs
-        // a destructor nothing beyond the walk itself.
-        self::dismantle::Worklist::new().dismantle_repr(repr);
+        drop_slow(replace(&mut self.repr, Repr::Inline(Inline::Empty)));
     }
+}
+
+#[cold]
+#[inline(never)]
+fn drop_slow(repr: Repr) {
+    self::dismantle::Worklist::new().dismantle_repr(repr);
 }
 
 impl Clone for Value {

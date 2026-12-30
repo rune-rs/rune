@@ -10,7 +10,7 @@ use crate::alloc::alloc::Global;
 use crate::alloc::prelude::*;
 use crate::alloc::{self, Vec};
 
-use super::{Address, Dismantle, Handover, IntoOutput, Output, Value, VmErrorKind, Worklist};
+use super::{Address, Dismantle, Handover, IntoOutput, Output, Repr, Value, VmErrorKind, Worklist};
 
 // This is a bit tricky. We know that `Value::empty()` is `Sync` but we can't
 // convince Rust that is the case.
@@ -558,9 +558,9 @@ impl Stack {
 
         if let Some(values) = self.stack.get_mut(len..) {
             work.dismantle_all(values.iter_mut());
+            // SAFETY: Every dismantled slot is now inline and has no drop glue.
+            unsafe { self.stack.set_len(len) };
         }
-
-        self.stack.truncate(len);
     }
 
     /// Open a new call frame at the top of the stack holding the values which
@@ -605,7 +605,8 @@ impl Stack {
     #[inline]
     pub(crate) fn dismantle_clear(&mut self, work: &mut Worklist) {
         work.dismantle_all(self.stack.iter_mut());
-        self.stack.clear();
+        // SAFETY: Every dismantled slot is now inline and has no drop glue.
+        unsafe { self.stack.set_len(0) };
         self.top = 0;
     }
 
@@ -711,9 +712,10 @@ impl Stack {
 
         if let Some(values) = self.stack.get_mut(self.top..) {
             work.dismantle_all(values.iter_mut());
+            // SAFETY: Every dismantled slot is now inline and has no drop glue.
+            unsafe { self.stack.set_len(self.top) };
         }
 
-        self.stack.truncate(self.top);
         self.top = top;
     }
 
@@ -750,8 +752,18 @@ impl Stack {
         // just above.
         let old = unsafe {
             let ptr = self.stack.as_mut_ptr();
-            let value = (*ptr.add(from).cast_const()).clone();
-            replace(&mut *ptr.add(to), value)
+            let src = &*ptr.add(from).cast_const();
+            let dst = &mut *ptr.add(to);
+
+            if let Repr::Inline(inline) = src.as_ref() {
+                if dst.is_inline() {
+                    core::ptr::write(dst, Value::from(*inline));
+                    return Ok(());
+                }
+            }
+
+            let value = src.clone();
+            replace(dst, value)
         };
 
         work.dismantle(old);
