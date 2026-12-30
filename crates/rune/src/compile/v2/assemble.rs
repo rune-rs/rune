@@ -1561,6 +1561,21 @@ enum Step<'a, 'hir> {
         span: &'hir dyn Spanned,
         iter: Any<'a, 'hir>,
     },
+    /// `for .. in start..end { .. }`, waiting for `start`.
+    ForRangeStart {
+        hir: &'hir hir::ExprFor<'hir>,
+        span: &'hir dyn Spanned,
+        end_expr: hir::ExprId,
+        cur: Any<'a, 'hir>,
+        end: Any<'a, 'hir>,
+    },
+    /// `for .. in start..end { .. }`, waiting for `end`.
+    ForRangeEnd {
+        hir: &'hir hir::ExprFor<'hir>,
+        span: &'hir dyn Spanned,
+        cur: Address<'a, 'hir>,
+        end: Any<'a, 'hir>,
+    },
     /// `for .. in .. { .. }`, waiting for the body.
     For(Box<StepFor<'a, 'hir>>),
     /// `match .. { .. }`, waiting for the value being matched.
@@ -1749,7 +1764,7 @@ struct StepFor<'a, 'hir> {
     inner_loop_scope: ScopeHandle,
     bindings: Linear<'a, 'hir>,
     binding: Address<'a, 'hir>,
-    into_iter: Address<'a, 'hir>,
+    into_iter: Option<Address<'a, 'hir>>,
     iter: Address<'a, 'hir>,
     next_offset: Option<Address<'a, 'hir>>,
     body: Any<'a, 'hir>,
@@ -1819,6 +1834,8 @@ impl<'a, 'hir> Step<'a, 'hir> {
             Step::LoopCondition { value, .. } => value,
             Step::Loop { body, .. } => body,
             Step::ForIter { iter, .. } => iter,
+            Step::ForRangeStart { cur, .. } => cur,
+            Step::ForRangeEnd { end, .. } => end,
             Step::Return { addr, .. } => addr,
             Step::Break { needs, .. } => needs,
             Step::AssignBinop { pending, .. } => pending,
@@ -1876,6 +1893,14 @@ impl<'a, 'hir> Step<'a, 'hir> {
                 linear.free()
             }
             Step::ForIter { iter, .. } => iter.free(),
+            Step::ForRangeStart { cur, end, .. } => {
+                end.free()?;
+                cur.free()
+            }
+            Step::ForRangeEnd { cur, end, .. } => {
+                end.free()?;
+                cur.free()
+            }
             Step::Return { addr, .. } => addr.free(),
             Step::Break { needs, .. } => needs.free(),
             Step::AssignBinop {
@@ -1965,7 +1990,9 @@ impl<'a, 'hir> Step<'a, 'hir> {
                 }
 
                 binding.free()?;
-                into_iter.free()?;
+                if let Some(into_iter) = into_iter {
+                    into_iter.free()?;
+                }
                 iter.free()
             }
             Step::IfCondition { linear, value, .. } => {
@@ -2542,13 +2569,32 @@ where
                     );
                 }
                 hir::ExprKind::For(for_hir) => {
+                    let iter_expr = cx.exprs.get(for_hir.iter);
+
+                    if let hir::ExprKind::Range(hir::ExprRange::Range { start, end }) =
+                        iter_expr.kind
+                    {
+                        let cur = cx.scopes.alloc_any(span)?.with_name("range_cur");
+                        let end_slot = cx.scopes.alloc_any(span)?.with_name("range_end");
+                        descend!(
+                            Step::ForRangeStart {
+                                hir: for_hir,
+                                span,
+                                end_expr: *end,
+                                cur,
+                                end: end_slot,
+                            },
+                            cx.exprs.get(*start)
+                        );
+                    }
+
                     descend!(
                         Step::ForIter {
                             hir: for_hir,
                             span,
                             iter: cx.scopes.defer(span).with_name("iter"),
                         },
-                        cx.exprs.get(for_hir.iter)
+                        iter_expr
                     );
                 }
                 hir::ExprKind::Loop(loop_hir) => {
@@ -3819,9 +3865,82 @@ fn for_body<'a, 'hir>(
             inner_loop_scope,
             bindings,
             binding,
-            into_iter,
+            into_iter: Some(into_iter),
             iter,
             next_offset,
+            body: Any::ignore(span),
+        })?),
+        Current::Block(&hir.body),
+    ))
+}
+
+/// Assemble the prologue of a specialized `for .. in start..end` loop and
+/// queue its body.
+fn for_range_body<'a, 'hir>(
+    cx: &mut Ctxt<'a, 'hir, '_>,
+    hir: &'hir hir::ExprFor<'hir>,
+    span: &'hir dyn Spanned,
+    cur: Address<'a, 'hir>,
+    end: Address<'a, 'hir>,
+) -> compile::Result<Completed<'a, 'hir>> {
+    let continue_label = cx.asm.new_label("for_continue");
+    let end_label = cx.asm.new_label("for_end");
+    let break_label = cx.asm.new_label("for_break");
+
+    let binding = cx.scopes.alloc(&hir.binding)?.with_name("binding");
+
+    cx.asm.label(&continue_label)?;
+
+    cx.breaks.push(Break {
+        label: hir.label,
+        continue_label: Some(continue_label.try_clone()?),
+        break_label: break_label.try_clone()?,
+        output: None,
+        drop: None,
+    })?;
+
+    cx.asm.iter_range_next(
+        cur.addr(),
+        end.addr(),
+        &end_label,
+        &hir.binding,
+        binding.output(),
+    )?;
+
+    let inner_loop_scope = cx.scopes.child(&hir.body)?;
+    let mut bindings = cx.scopes.linear(&hir.binding, hir.binding.names.len())?;
+
+    let mut load = |cx: &mut Ctxt<'a, 'hir, '_>, needs: &mut dyn Needs<'a, 'hir>| {
+        needs.assign_addr(cx, binding.addr())?;
+        Ok(Asm::new(&hir.binding, ()))
+    };
+
+    let asm = pattern_panic(cx, &hir.binding, |cx, false_label| {
+        pat_binding_with(
+            cx,
+            &hir.binding,
+            &hir.binding.pat,
+            hir.binding.names,
+            false_label,
+            &mut load,
+            &mut bindings,
+        )
+    })?;
+
+    asm.ignore();
+
+    Ok(Completed::Next(
+        Step::For(Box::try_new(StepFor {
+            span,
+            continue_label,
+            end_label,
+            break_label,
+            inner_loop_scope,
+            bindings,
+            binding,
+            into_iter: None,
+            iter: cur,
+            next_offset: Some(end),
             body: Any::ignore(span),
         })?),
         Current::Block(&hir.body),
@@ -5097,6 +5216,53 @@ where
 
             return for_body(cx, hir, span, iter);
         }
+        Step::ForRangeStart {
+            hir,
+            span,
+            end_expr,
+            cur,
+            end,
+        } => {
+            let hir_iter = cx.exprs.get(hir.iter);
+
+            if diverging {
+                end.free()?;
+                cur.free()?;
+                cx.q.diagnostics
+                    .unreachable(cx.source_id, &hir.body, hir_iter)?;
+                return Ok(Completed::Done(Asm::diverge(span)));
+            }
+
+            let cur = cur.into_addr()?;
+            return Ok(Completed::Next(
+                Step::ForRangeEnd {
+                    hir,
+                    span,
+                    cur,
+                    end,
+                },
+                Current::Expr(cx.exprs.get(end_expr)),
+            ));
+        }
+        Step::ForRangeEnd {
+            hir,
+            span,
+            cur,
+            end,
+        } => {
+            let hir_iter = cx.exprs.get(hir.iter);
+
+            if diverging {
+                end.free()?;
+                cur.free()?;
+                cx.q.diagnostics
+                    .unreachable(cx.source_id, &hir.body, hir_iter)?;
+                return Ok(Completed::Done(Asm::diverge(span)));
+            }
+
+            let end = end.into_addr()?;
+            return for_range_body(cx, hir, span, cur, end);
+        }
         Step::For(s) => {
             let StepFor {
                 span,
@@ -5122,14 +5288,16 @@ where
 
             cx.asm.label(&end_label)?;
 
-            let mut drop_set = cx.q.unit.drop_set();
-            drop_set.push(into_iter.addr())?;
+            if let Some(into_iter) = &into_iter {
+                let mut drop_set = cx.q.unit.drop_set();
+                drop_set.push(into_iter.addr())?;
 
-            // NB: Dropping has to happen before the break label. When breaking,
-            // the break statement is responsible for ensuring that active
-            // iterators are dropped.
-            if let Some(set) = drop_set.finish()? {
-                cx.asm.push(inst::Kind::Drop { set }, span)?;
+                // NB: Dropping has to happen before the break label. When breaking,
+                // the break statement is responsible for ensuring that active
+                // iterators are dropped.
+                if let Some(set) = drop_set.finish()? {
+                    cx.asm.push(inst::Kind::Drop { set }, span)?;
+                }
             }
 
             cx.asm.label(&break_label)?;
@@ -5143,7 +5311,9 @@ where
             }
 
             binding.free()?;
-            into_iter.free()?;
+            if let Some(into_iter) = into_iter {
+                into_iter.free()?;
+            }
             iter.free()?;
 
             cx.breaks.pop();

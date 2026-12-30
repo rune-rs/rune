@@ -497,6 +497,20 @@ impl Unit {
                     )?;
                     validate_output(out, max_items)?;
                 }
+                Kind::IterRangeNext {
+                    cur,
+                    end: range_end,
+                    jump,
+                    out,
+                } => {
+                    validate_address(cur, max_items)?;
+                    validate_address(range_end, max_items)?;
+                    ensure(
+                        jump < end && logic.storage.is_valid_offset(jump),
+                        ErrorMessage::InvalidIterJumpTarget,
+                    )?;
+                    validate_output(out, max_items)?;
+                }
             }
         }
 

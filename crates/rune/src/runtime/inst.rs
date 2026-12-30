@@ -982,6 +982,20 @@ pub(crate) enum Kind {
         /// Where to store the produced value from the iterator.
         out: Output,
     },
+    /// Advance an exclusive range `(cur..end)` stored in `cur` and `end`.
+    ///
+    /// If `cur < end`, stores `cur` to `out` and increments `cur` in place.
+    /// Otherwise jumps to `jump`.
+    IterRangeNext {
+        /// Current range cursor register (mutated in place).
+        cur: Address,
+        /// Exclusive range end register.
+        end: Address,
+        /// Jump target byte offset when the range is exhausted.
+        jump: usize,
+        /// Output register for the yielded element.
+        out: Output,
+    },
     /// Cause the VM to panic and error out without a reason.
     ///
     /// This should only be used during testing or extreme scenarios that are
@@ -1859,4 +1873,5 @@ define_instructions! {
     64 => AssignShift { op: InstShiftOp, target: InstTarget, rhs: Address },
     65 => IterNext { addr: Address, jump: usize, out: Output },
     66 => Panic { reason: PanicReason },
+    67 => IterRangeNext { cur: Address, end: Address, jump: usize, out: Output },
 }
