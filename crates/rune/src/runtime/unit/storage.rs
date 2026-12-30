@@ -570,6 +570,12 @@ mod tests {
                 jump: u32::MAX as usize,
                 out: Output::keep(9),
             },
+            Kind::IterRangeNext {
+                cur: Address::new(7),
+                end: Address::new(8),
+                jump: u32::MAX as usize,
+                out: Output::keep(9),
+            },
             Kind::Panic {
                 reason: PanicReason::UnmatchedPattern,
             },

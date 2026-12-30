@@ -30,6 +30,12 @@ pub(crate) enum AssemblyInst {
         label: Label,
         out: Output,
     },
+    IterRangeNext {
+        cur: Address,
+        end: Address,
+        label: Label,
+        out: Output,
+    },
     Select {
         addr: Address,
         labels: Vec<Label>,
@@ -155,6 +161,28 @@ impl Assembly {
         self.inner_push(
             AssemblyInst::IterNext {
                 addr,
+                label: label.try_clone()?,
+                out,
+            },
+            span,
+        )?;
+
+        Ok(())
+    }
+
+    /// Add an instruction that advances an exclusive range iterator.
+    pub(crate) fn iter_range_next(
+        &mut self,
+        cur: Address,
+        end: Address,
+        label: &Label,
+        span: &dyn Spanned,
+        out: Output,
+    ) -> compile::Result<()> {
+        self.inner_push(
+            AssemblyInst::IterRangeNext {
+                cur,
+                end,
                 label: label.try_clone()?,
                 out,
             },

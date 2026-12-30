@@ -3492,6 +3492,117 @@ impl Vm {
         Ok(())
     }
 
+    #[cfg_attr(feature = "bench", inline(never))]
+    fn op_iter_range_next(
+        &mut self,
+        cur: Address,
+        end: Address,
+        jump: usize,
+        out: Output,
+    ) -> Result<(), VmError> {
+        match (self.stack.at(cur).as_ref(), self.stack.at(end).as_ref()) {
+            (Repr::Inline(Inline::Signed(c)), Repr::Inline(Inline::Signed(e))) => {
+                let (c, e) = (*c, *e);
+
+                if c >= e {
+                    self.ip = self.unit.translate(jump)?;
+                    return Ok(());
+                }
+
+                if let Repr::Inline(Inline::Signed(slot)) = self.stack.at_mut(cur)?.as_mut() {
+                    *slot = c.wrapping_add(1);
+                }
+
+                self.store(out, c)?;
+                Ok(())
+            }
+            (Repr::Inline(Inline::Unsigned(c)), Repr::Inline(Inline::Unsigned(e))) => {
+                let (c, e) = (*c, *e);
+
+                if c >= e {
+                    self.ip = self.unit.translate(jump)?;
+                    return Ok(());
+                }
+
+                if let Repr::Inline(Inline::Unsigned(slot)) = self.stack.at_mut(cur)?.as_mut() {
+                    *slot = c.wrapping_add(1);
+                }
+
+                self.store(out, c)?;
+                Ok(())
+            }
+            _ => self.op_iter_range_next_slow(cur, end, jump, out),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn op_iter_range_next_slow(
+        &mut self,
+        cur: Address,
+        end: Address,
+        jump: usize,
+        out: Output,
+    ) -> Result<(), VmError> {
+        match (self.stack.at(cur).as_ref(), self.stack.at(end).as_ref()) {
+            (Repr::Inline(Inline::Signed(c)), Repr::Inline(end_val)) => {
+                let c = *c;
+                let e = end_val.as_integer::<i64>()?;
+                *self.stack.at_mut(end)? = Value::from(e);
+
+                if c >= e {
+                    self.ip = self.unit.translate(jump)?;
+                    return Ok(());
+                }
+
+                if let Repr::Inline(Inline::Signed(slot)) = self.stack.at_mut(cur)?.as_mut() {
+                    *slot = c.wrapping_add(1);
+                }
+
+                self.store(out, c)?;
+                Ok(())
+            }
+            (Repr::Inline(Inline::Unsigned(c)), Repr::Inline(end_val)) => {
+                let c = *c;
+                let e = end_val.as_integer::<u64>()?;
+                *self.stack.at_mut(end)? = Value::from(e);
+
+                if c >= e {
+                    self.ip = self.unit.translate(jump)?;
+                    return Ok(());
+                }
+
+                if let Repr::Inline(Inline::Unsigned(slot)) = self.stack.at_mut(cur)?.as_mut() {
+                    *slot = c.wrapping_add(1);
+                }
+
+                self.store(out, c)?;
+                Ok(())
+            }
+            (Repr::Inline(Inline::Char(c)), Repr::Inline(Inline::Char(e))) => {
+                let (c, e) = (*c, *e);
+
+                if c >= e {
+                    self.ip = self.unit.translate(jump)?;
+                    return Ok(());
+                }
+
+                let next = (c..e).nth(1).unwrap_or(e);
+
+                if let Repr::Inline(Inline::Char(slot)) = self.stack.at_mut(cur)?.as_mut() {
+                    *slot = next;
+                }
+
+                self.store(out, c)?;
+                Ok(())
+            }
+            (start, end) => Err(VmError::new(VmErrorKind::UnsupportedIterRange {
+                start: start.type_info(),
+                end: end.type_info(),
+            })),
+        }
+    }
+
     /// Call the provided closure within the context of this virtual machine.
     ///
     /// This allows for calling protocol function helpers like
@@ -3856,6 +3967,10 @@ impl Vm {
                 inst::OpCode::IterNext => {
                     let body = decode_body!(inst::body::IterNext);
                     self.op_iter_next(body.addr, body.jump, body.out)?;
+                }
+                inst::OpCode::IterRangeNext => {
+                    let body = decode_body!(inst::body::IterRangeNext);
+                    self.op_iter_range_next(body.cur, body.end, body.jump, body.out)?;
                 }
                 inst::OpCode::Panic => {
                     let body = decode_body!(inst::body::Panic);

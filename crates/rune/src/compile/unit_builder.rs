@@ -1099,6 +1099,15 @@ impl UnitBuilder {
                     out: *out,
                 })
                 .encoded_len(),
+                AssemblyInst::IterRangeNext { cur, end, out, .. } => {
+                    Inst::new(inst::Kind::IterRangeNext {
+                        cur: *cur,
+                        end: *end,
+                        jump: 0,
+                        out: *out,
+                    })
+                    .encoded_len()
+                }
                 AssemblyInst::Select { addr, value, .. } => Inst::new(inst::Kind::Select {
                     addr: *addr,
                     table: 0,
@@ -1191,6 +1200,25 @@ impl UnitBuilder {
                     let jump = build_label(label)?;
                     storage
                         .encode(Inst::new(inst::Kind::IterNext { addr, jump, out }))
+                        .with_span(span)?;
+                }
+                AssemblyInst::IterRangeNext {
+                    cur,
+                    end,
+                    label,
+                    out,
+                } => {
+                    if debug_info {
+                        write!(comment, "label:{label}")?;
+                    }
+                    let jump = build_label(label)?;
+                    storage
+                        .encode(Inst::new(inst::Kind::IterRangeNext {
+                            cur,
+                            end,
+                            jump,
+                            out,
+                        }))
                         .with_span(span)?;
                 }
                 AssemblyInst::Select {
