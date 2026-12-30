@@ -353,6 +353,9 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Fixed
 
+- A script with an object whose keys are not written in alphabetical order, such
+  as `#{b: 1, a: 2}`, can be loaded from bytecode. It used to fail with "Static
+  object keys must be strictly increasing".
 - Cloning a deeply nested `Option`, `Result` or tuple is bounded by the same
   depth limit as comparing and formatting, and fails with an error instead of
   overflowing the stack.

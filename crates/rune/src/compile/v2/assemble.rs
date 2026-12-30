@@ -3316,10 +3316,30 @@ where
                     )?;
                 }
                 hir::ExprObjectKind::Anonymous => {
-                    let slot = cx.q.unit.new_static_object_keys_iter(
-                        span,
-                        hir.assignments.iter().map(|a| a.key.1),
-                    )?;
+                    // The values are evaluated in the order they are written, but
+                    // keys which a unit holds are sorted.
+                    let mut keys = Vec::try_with_capacity(hir.assignments.len())?;
+
+                    for (n, assign) in hir.assignments.iter().enumerate() {
+                        keys.try_push((assign.key.1, n))?;
+                    }
+
+                    keys.sort_unstable();
+
+                    let mut order = Vec::try_with_capacity(keys.len())?;
+                    order.try_resize(keys.len(), 0)?;
+
+                    for (position, &(_, n)) in keys.iter().enumerate() {
+                        if let Some(order) = order.get_mut(n) {
+                            *order = position;
+                        }
+                    }
+
+                    reorder(cx, order, linear.addr(), span)?;
+
+                    let slot =
+                        cx.q.unit
+                            .new_static_object_keys_iter(span, keys.iter().map(|(key, _)| *key))?;
 
                     cx.asm.push(
                         inst::Kind::Object {
@@ -6130,9 +6150,19 @@ fn reorder_field_assignments<'hir>(
         order.try_push(position)?;
     }
 
+    reorder(cx, order, base, span)
+}
+
+/// Move each value starting at `base` to the position that `order` has for it.
+fn reorder(
+    cx: &mut Ctxt<'_, '_, '_>,
+    mut order: Vec<usize>,
+    base: inst::Address,
+    span: &dyn Spanned,
+) -> compile::Result<()> {
     let base = base.offset();
 
-    for a in 0..hir.assignments.len() {
+    for a in 0..order.len() {
         loop {
             let Some(&b) = order.get(a) else {
                 return Err(compile::Error::msg(span, "Order out-of-bounds"));

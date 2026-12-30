@@ -876,3 +876,34 @@ fn invalid_select_jump_table_is_rejected() -> Result<()> {
 
     Ok(())
 }
+
+/// A unit is only loaded if its object keys are sorted, so an object which is
+/// written with its keys in another order would otherwise make for a unit which
+/// can be saved but not loaded. Sorting them must not change the order in which
+/// the values are evaluated.
+#[test]
+fn objects_may_be_written_with_their_keys_in_any_order() -> Result<()> {
+    const SOURCE: &str = r#"
+    pub fn main() {
+        let log = [];
+        let note = |n| { log.push(n); n };
+        let object = #{ c: note(3), a: note(1), d: note(4), b: note(2) };
+        (log, [object.a, object.b, object.c, object.d])
+    }
+    "#;
+
+    let context = Context::with_default_modules()?;
+    let mut sources = crate::tests::sources(SOURCE);
+    let mut diagnostics = Diagnostics::new();
+    let vm = crate::tests::vm(&context, &mut sources, &mut diagnostics, false)?;
+
+    let limits = UnitLimits::default();
+    let bytes = vm.unit().encode(&limits)?;
+    let unit = Unit::decode(&bytes, &limits)?;
+
+    let mut vm = Vm::new(vm.context().clone(), Arc::try_new(unit)?);
+    let out: (Vec<i64>, Vec<i64>) = crate::from_value(vm.call(["main"], ())?)?;
+    assert_eq!(out.0, [3, 1, 4, 2]);
+    assert_eq!(out.1, [1, 2, 3, 4]);
+    Ok(())
+}
