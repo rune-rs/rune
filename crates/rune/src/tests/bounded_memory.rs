@@ -238,6 +238,7 @@ fn a_size_hint_carried_by_a_unit_does_not_decide_what_is_reserved() {
         crate::alloc::Vec::new(),
         crate::alloc::Vec::new(),
         crate::alloc::Vec::new(),
+        crate::alloc::Vec::new(),
         crate::hash::Map::default(),
         None,
         crate::hash::Map::default(),

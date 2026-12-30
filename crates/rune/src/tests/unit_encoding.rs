@@ -749,3 +749,130 @@ fn empty_container_decodes_with_zero_allocation_budget() -> Result<()> {
     alloc::limit::with(0, || Unit::decode(&bytes, &limits)).call()?;
     Ok(())
 }
+
+/// Without encoding and translating jump tables in both byte orders, a
+/// `select` expression could lose or corrupt its branch targets across decode.
+#[test]
+fn select_jump_tables_round_trip_across_endianness() -> Result<()> {
+    let context = Context::with_default_modules()?;
+    let mut sources = Sources::new();
+    sources.insert(Source::new(
+        "select.rn",
+        r#"
+        async fn foo(n) { n }
+
+        pub async fn main() {
+            let count = 0;
+            let sum = 0;
+            let a = foo(42);
+            let b = foo(43);
+
+            for _ in 0..4 {
+                let value = select {
+                    value = a => value,
+                    value = b => value,
+                    default => 10,
+                };
+
+                if let () = value {
+                    break;
+                }
+
+                count += 1;
+                sum += value;
+            }
+
+            (count, sum)
+        }
+        "#,
+    )?)?;
+
+    let unit = prepare(&mut sources).with_context(&context).build()?;
+    let limits = UnitLimits::default();
+    let native_bytes = unit.encode(&limits)?;
+    let foreign_bytes = unit.encode_with_endian(&limits, Endian::NATIVE.opposite())?;
+    assert_ne!(native_bytes, foreign_bytes);
+
+    for bytes in [native_bytes.as_slice(), foreign_bytes.as_slice()] {
+        let decoded = Unit::decode(bytes, &limits)?;
+        assert_eq!(decoded.encode(&limits)?, native_bytes);
+
+        let vm = Vm::new(Arc::try_new(context.runtime()?)?, Arc::try_new(decoded)?);
+        let output: (i64, i64) = from_value(block_on(vm.send_execute(["main"], ())?.complete())?)?;
+        assert_eq!(output, (4, 105));
+    }
+
+    Ok(())
+}
+
+/// Without validating `Select` jump table indices and target offsets during
+/// encode and decode, a crafted unit could jump into invalid bytecode or miss
+/// its table.
+#[test]
+fn invalid_select_jump_table_is_rejected() -> Result<()> {
+    let limits = UnitLimits::default();
+
+    // Missing jump table is rejected on encode.
+    let mut logic = Logic::default();
+    logic
+        .storage
+        .encode(Inst::new(Kind::Select {
+            addr: Address::new(0),
+            table: 0,
+            value: Output::discard(),
+        }))
+        .unwrap();
+    assert!(Unit::from_parts(logic, None)?
+        .encode(&limits)
+        .unwrap_err()
+        .is_invalid());
+
+    // Invalid jump target in a jump table is rejected on encode.
+    let mut logic = Logic::default();
+    logic
+        .storage
+        .encode(Inst::new(Kind::ReturnUnit {}))
+        .unwrap();
+    logic
+        .jump_tables
+        .try_push(Arc::copy_from_slice(&[999usize][..]).map_err(alloc::Error::from)?)?;
+    assert!(Unit::from_parts(logic, None)?
+        .encode(&limits)
+        .unwrap_err()
+        .is_invalid());
+
+    // Forged table index and jump target in an encoded container are rejected on decode.
+    let mut logic = Logic::default();
+    let return_offset = logic.storage.offset();
+    logic
+        .storage
+        .encode(Inst::new(Kind::ReturnUnit {}))
+        .unwrap();
+    logic
+        .storage
+        .encode(Inst::new(Kind::Select {
+            addr: Address::new(0),
+            table: 0,
+            value: Output::discard(),
+        }))
+        .unwrap();
+    logic
+        .jump_tables
+        .try_push(Arc::copy_from_slice(&[return_offset][..]).map_err(alloc::Error::from)?)?;
+    let valid_bytes = Unit::from_parts(logic, None)?.encode(&limits)?;
+    Unit::decode(&valid_bytes, &limits)?;
+
+    let mut bad_table = valid_bytes.try_clone()?;
+    let (inst_offset, _) = find_section_entry(&bad_table, 0x8001).unwrap();
+    // Skip instruction count (4), byte length (4), ReturnUnit (1), Select opcode (1), and addr (4).
+    bad_table[inst_offset + 14..inst_offset + 18].copy_from_slice(&1u32.to_le_bytes());
+    assert!(Unit::decode(&bad_table, &limits).unwrap_err().is_invalid());
+
+    let mut bad_target = valid_bytes;
+    let (jt_offset, _) = find_section_entry(&bad_target, 0x800B).unwrap();
+    // Skip outer len (4) and inner len (4).
+    bad_target[jt_offset + 8..jt_offset + 12].copy_from_slice(&999u32.to_le_bytes());
+    assert!(Unit::decode(&bad_target, &limits).unwrap_err().is_invalid());
+
+    Ok(())
+}

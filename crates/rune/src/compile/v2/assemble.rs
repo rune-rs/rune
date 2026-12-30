@@ -3308,18 +3308,14 @@ where
     let select_label = cx.asm.new_label("select");
     cx.asm.label(&select_label)?;
 
-    cx.asm.push(
-        inst::Kind::Select {
-            addr: linear.addr(),
-            len: hir.exprs.len(),
-            value: value_addr.output(),
-        },
-        span,
-    )?;
+    let mut branch_labels = Vec::try_with_capacity(cx.select_branches.len())?;
 
     for (label, _) in &cx.select_branches {
-        cx.asm.jump(label, span)?;
+        branch_labels.try_push(label.try_clone()?)?;
     }
+
+    cx.asm
+        .select(linear.addr(), branch_labels, value_addr.output(), span)?;
 
     if let Some((_, label)) = &default_branch {
         cx.asm.jump(label, span)?;

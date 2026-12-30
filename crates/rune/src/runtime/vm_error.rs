@@ -581,6 +581,9 @@ pub(crate) enum VmErrorKind {
     MissingDropSet {
         set: usize,
     },
+    MissingJumpTable {
+        table: usize,
+    },
     MissingGlobals {
         slot: usize,
         name: Option<ItemBuf>,
@@ -881,6 +884,9 @@ impl fmt::Display for VmErrorKind {
             }
             VmErrorKind::MissingDropSet { set } => {
                 write!(f, "Static drop set {set} does not exist")
+            }
+            VmErrorKind::MissingJumpTable { table } => {
+                write!(f, "Static jump table {table} does not exist")
             }
             VmErrorKind::MissingGlobals { slot, name } => {
                 write!(f, "No storage has been configured for the static ")?;

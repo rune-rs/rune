@@ -235,6 +235,8 @@ pub(crate) enum ErrorMessage {
     SequenceMatchExceedsLimit,
     #[message("Iterator jump target invalid")]
     InvalidIterJumpTarget,
+    #[message("Jump table index out of bounds")]
+    JumpTableOutOfBounds,
 }
 
 impl ErrorMessage {
@@ -322,7 +324,8 @@ impl ErrorMessage {
             | Self::InvalidJumpTarget
             | Self::ObjectKeySlotOutOfBounds
             | Self::SequenceMatchExceedsLimit
-            | Self::InvalidIterJumpTarget => ErrorCategory::Invalid,
+            | Self::InvalidIterJumpTarget
+            | Self::JumpTableOutOfBounds => ErrorCategory::Invalid,
         }
     }
 }

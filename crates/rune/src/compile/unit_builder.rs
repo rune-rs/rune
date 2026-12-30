@@ -79,6 +79,10 @@ pub(crate) struct UnitBuilder {
     drop_sets: Vec<Arc<[Address]>>,
     /// Reverse lookup for drop sets.
     drop_sets_rev: HashMap<Vec<Address>, usize>,
+    /// Jump tables.
+    jump_tables: Vec<Arc<[usize]>>,
+    /// Reverse lookup for jump tables.
+    jump_tables_rev: HashMap<Vec<usize>, usize>,
     /// Runtime type information for types.
     rtti: hash::Map<Arc<Rtti>>,
     /// The current label count.
@@ -186,6 +190,7 @@ impl UnitBuilder {
             self.static_bytes,
             self.static_object_keys,
             self.drop_sets,
+            self.jump_tables,
             self.rtti,
             self.debug,
             self.constants,
@@ -225,6 +230,7 @@ impl UnitBuilder {
             self.static_bytes,
             self.static_object_keys,
             self.drop_sets,
+            self.jump_tables,
             self.rtti,
             debug,
             self.constants,
@@ -1075,22 +1081,31 @@ impl UnitBuilder {
         for (inst, span) in &assembly.instructions {
             pos_offsets.try_push(cursor)?;
 
-            let len = match *inst {
+            let len = match inst {
                 AssemblyInst::Jump { .. } => Inst::new(inst::Kind::Jump { jump: 0 }).encoded_len(),
                 AssemblyInst::JumpIf { addr, .. } => Inst::new(inst::Kind::JumpIf {
-                    cond: addr,
+                    cond: *addr,
                     jump: 0,
                 })
                 .encoded_len(),
                 AssemblyInst::JumpIfNot { addr, .. } => Inst::new(inst::Kind::JumpIfNot {
-                    cond: addr,
+                    cond: *addr,
                     jump: 0,
                 })
                 .encoded_len(),
-                AssemblyInst::IterNext { addr, out, .. } => {
-                    Inst::new(inst::Kind::IterNext { addr, jump: 0, out }).encoded_len()
-                }
-                AssemblyInst::Raw { raw } => Inst::new(self.resolve_raw(raw)).encoded_len(),
+                AssemblyInst::IterNext { addr, out, .. } => Inst::new(inst::Kind::IterNext {
+                    addr: *addr,
+                    jump: 0,
+                    out: *out,
+                })
+                .encoded_len(),
+                AssemblyInst::Select { addr, value, .. } => Inst::new(inst::Kind::Select {
+                    addr: *addr,
+                    table: 0,
+                    value: *value,
+                })
+                .encoded_len(),
+                AssemblyInst::Raw { raw } => Inst::new(self.resolve_raw(*raw)).encoded_len(),
             };
 
             cursor = cursor
@@ -1178,6 +1193,30 @@ impl UnitBuilder {
                         .encode(Inst::new(inst::Kind::IterNext { addr, jump, out }))
                         .with_span(span)?;
                 }
+                AssemblyInst::Select {
+                    addr,
+                    labels,
+                    value,
+                } => {
+                    let mut jumps = Vec::try_with_capacity(labels.len())?;
+
+                    for label in labels {
+                        if debug_info {
+                            if !comment.is_empty() {
+                                write!(comment, ", ")?;
+                            }
+
+                            write!(comment, "label:{label}")?;
+                        }
+
+                        jumps.try_push(build_label(label)?)?;
+                    }
+
+                    let table = self.new_jump_table(jumps)?;
+                    storage
+                        .encode(Inst::new(inst::Kind::Select { addr, table, value }))
+                        .with_span(span)?;
+                }
                 AssemblyInst::Raw { raw } => {
                     let kind = self.resolve_raw(raw);
                     storage.encode(Inst::new(kind)).with_span(span)?;
@@ -1207,6 +1246,18 @@ impl UnitBuilder {
         }
 
         Ok(())
+    }
+
+    fn new_jump_table(&mut self, jumps: Vec<usize>) -> alloc::Result<usize> {
+        if let Some(&table) = self.jump_tables_rev.get(&jumps) {
+            return Ok(table);
+        }
+
+        let table = self.jump_tables.len();
+        self.jump_tables_rev.try_insert(jumps.try_clone()?, table)?;
+        self.jump_tables
+            .try_push(Arc::copy_from_slice(&jumps[..])?)?;
+        Ok(table)
     }
 }
 

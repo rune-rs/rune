@@ -131,3 +131,66 @@ fn captures_survive_a_default() {
 
     assert_eq!(out, 23);
 }
+
+#[test]
+fn select_multiple_branches_and_completion() {
+    let out: (i64, i64) = rune! {
+        async fn foo(n) { n }
+
+        let count = 0;
+        let sum = 0;
+
+        let a = foo(42);
+        let b = foo(43);
+
+        for _ in 0..4 {
+            let value = select {
+                value = a => value,
+                value = b => value,
+            };
+
+            if let () = value {
+                break;
+            }
+
+            count += 1;
+            sum += value;
+        }
+
+        (count, sum)
+    };
+
+    assert_eq!(out, (2, 85));
+}
+
+#[test]
+fn select_multiple_branches_with_default() {
+    let out: (i64, i64) = rune! {
+        async fn foo(n) { n }
+
+        let count = 0;
+        let sum = 0;
+
+        let a = foo(42);
+        let b = foo(43);
+
+        for _ in 0..4 {
+            let value = select {
+                value = a => value,
+                value = b => value,
+                default => 10,
+            };
+
+            if let () = value {
+                break;
+            }
+
+            count += 1;
+            sum += value;
+        }
+
+        (count, sum)
+    };
+
+    assert_eq!(out, (4, 105));
+}
