@@ -3,63 +3,201 @@ use core::cmp;
 use core::fmt;
 use core::hash;
 use core::iter;
-
-use rune_alloc::hashbrown::raw::RawIter;
+use core::ptr;
+use core::slice;
 
 use crate as rune;
 use crate::alloc::hash_map::{self, HashMap};
 use crate::alloc::prelude::*;
-use crate::alloc::{self, String};
+use crate::alloc::{self, vec, String, Vec};
 use crate::runtime::{
     Dismantle, FromValue, Handover, LazyTableState, ProtocolCaller, RawAnyGuard, Ref, ToValue,
     Value, VmError, Worklist,
 };
+use crate::sync::Arc;
 use crate::Any;
 
-/// An owning iterator over the entries of a `Object`.
-///
-/// This `struct` is created by the [`into_iter`] method on [`Object`]
-/// (provided by the `IntoIterator` trait). See its documentation for more.
-///
-/// [`into_iter`]: struct.Object.html#method.into_iter
-/// [`Object`]: struct.Object.html
-pub type IntoIter = hash_map::IntoIter<String, Value>;
+type Map = HashMap<String, Value, LazyTableState>;
 
-/// A mutable iterator over the entries of a `Object`.
+/// The largest number of keys which are shared between objects.
 ///
-/// This `struct` is created by the [`iter_mut`] method on [`Object`]. See its
-/// documentation for more.
-///
-/// [`iter_mut`]: struct.Object.html#method.iter_mut
-/// [`Object`]: struct.Object.html
-pub type IterMut<'a> = hash_map::IterMut<'a, String, Value>;
+/// Looking up a shared key by name is a binary search, which is only a match for
+/// a hash map while there are few of them. An object with more keys than this is
+/// more likely to be a table than something with fields.
+pub(crate) const MAX_SHARED_KEYS: usize = 16;
 
-/// An iterator over the entries of a `Object`.
+/// The contents of an object which was written out in a script, for as long as
+/// it only has the keys it was written with.
 ///
-/// This `struct` is created by the [`iter`] method on [`Object`]. See its
-/// documentation for more.
-///
-/// [`iter`]: struct.Object.html#method.iter
-/// [`Object`]: struct.Object.html
-pub type Iter<'a> = hash_map::Iter<'a, String, Value>;
+/// The keys are shared by every object constructed by the same piece of code,
+/// and never change. Each object keeps them alive, so it does not depend on the
+/// unit which constructed it.
+struct Shared {
+    /// Sorted keys without duplicates.
+    keys: Arc<[String]>,
+    /// Where the keys are in the unit which constructed the object. Any other
+    /// unit has something else there.
+    slot: usize,
+    /// A value for each key, or nothing if it has been removed.
+    values: Vec<Option<Value>>,
+    /// The number of values which are present.
+    len: usize,
+}
 
-/// An iterator over the keys of a `HashMap`.
-///
-/// This `struct` is created by the [`keys`] method on [`Object`]. See its
-/// documentation for more.
-///
-/// [`keys`]: struct.Object.html#method.keys
-/// [`Object`]: struct.Object.html
-pub type Keys<'a> = hash_map::Keys<'a, String, Value>;
+impl Shared {
+    #[inline]
+    fn position<Q>(&self, k: &Q) -> Option<usize>
+    where
+        String: borrow::Borrow<Q>,
+        Q: ?Sized + cmp::Ord,
+    {
+        self.keys
+            .binary_search_by(|key| borrow::Borrow::<Q>::borrow(key).cmp(k))
+            .ok()
+    }
 
-/// An iterator over the values of a `HashMap`.
+    /// Build a map with the same contents, which can hold one more key.
+    fn to_map(&self) -> alloc::Result<Map> {
+        let mut map = HashMap::try_with_capacity_and_hasher(
+            self.len.saturating_add(1),
+            LazyTableState::default(),
+        )?;
+
+        map.hasher().init()?;
+
+        for (key, value) in self.keys.iter().zip(&self.values) {
+            if let Some(value) = value {
+                map.try_insert(key.try_clone()?, value.clone())?;
+            }
+        }
+
+        Ok(map)
+    }
+}
+
+enum Inner {
+    Shared(Shared),
+    Map(Map),
+}
+
+impl Default for Inner {
+    #[inline]
+    fn default() -> Self {
+        Self::Map(HashMap::with_hasher(LazyTableState::default()))
+    }
+}
+
+/// An iterator over the entries of an [`Object`], see [`Object::iter`].
+pub struct Iter<'a> {
+    inner: IterKind<'a>,
+}
+
+enum IterKind<'a> {
+    Shared {
+        entries: iter::Zip<slice::Iter<'a, String>, slice::Iter<'a, Option<Value>>>,
+        len: usize,
+    },
+    Map(hash_map::Iter<'a, String, Value>),
+}
+
+impl<'a> Iterator for Iter<'a> {
+    type Item = (&'a String, &'a Value);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.inner {
+            IterKind::Shared { entries, len } => {
+                let entry = entries.find_map(|(key, value)| Some((key, value.as_ref()?)))?;
+                *len = len.saturating_sub(1);
+                Some(entry)
+            }
+            IterKind::Map(iter) => iter.next(),
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = match &self.inner {
+            IterKind::Shared { len, .. } => *len,
+            IterKind::Map(iter) => iter.len(),
+        };
+
+        (len, Some(len))
+    }
+}
+
+impl ExactSizeIterator for Iter<'_> {}
+
+/// A mutable iterator over the entries of an [`Object`], see
+/// [`Object::iter_mut`].
+pub struct IterMut<'a> {
+    inner: IterMutKind<'a>,
+}
+
+enum IterMutKind<'a> {
+    Shared(iter::Zip<slice::Iter<'a, String>, slice::IterMut<'a, Option<Value>>>),
+    Map(hash_map::IterMut<'a, String, Value>),
+}
+
+impl<'a> Iterator for IterMut<'a> {
+    type Item = (&'a String, &'a mut Value);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.inner {
+            IterMutKind::Shared(entries) => {
+                entries.find_map(|(key, value)| Some((key, value.as_mut()?)))
+            }
+            IterMutKind::Map(iter) => iter.next(),
+        }
+    }
+}
+
+/// An owning iterator over the entries of an [`Object`].
 ///
-/// This `struct` is created by the [`values`] method on [`Object`]. See its
-/// documentation for more.
-///
-/// [`values`]: struct.Object.html#method.values
-/// [`Object`]: struct.Object.html
-pub type Values<'a> = hash_map::Values<'a, String, Value>;
+/// The keys may be shared with other objects, in which case each is copied as it
+/// is produced. That can fail.
+pub struct IntoIter {
+    inner: IntoIterKind,
+}
+
+enum IntoIterKind {
+    Shared {
+        keys: Arc<[String]>,
+        values: iter::Enumerate<vec::IntoIter<Option<Value>>>,
+        len: usize,
+    },
+    Map(hash_map::IntoIter<String, Value>),
+}
+
+impl Iterator for IntoIter {
+    type Item = alloc::Result<(String, Value)>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.inner {
+            IntoIterKind::Shared { keys, values, len } => {
+                for (n, value) in values {
+                    if let (Some(key), Some(value)) = (keys.get(n), value) {
+                        *len = len.saturating_sub(1);
+                        return Some(key.try_clone().map(|key| (key, value)));
+                    }
+                }
+
+                None
+            }
+            IntoIterKind::Map(iter) => iter.next().map(Ok),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = match &self.inner {
+            IntoIterKind::Shared { len, .. } => *len,
+            IntoIterKind::Map(iter) => iter.len(),
+        };
+
+        (len, Some(len))
+    }
+}
 
 /// Struct representing a dynamic anonymous object.
 ///
@@ -95,10 +233,7 @@ pub type Values<'a> = hash_map::Values<'a, String, Value>;
 #[repr(transparent)]
 #[rune(item = ::std::object, dismantle)]
 pub struct Object {
-    /// The keys are kept once there are some, also when the object is cleared, so
-    /// that the order of an object depends only on when it was first inserted
-    /// into.
-    inner: HashMap<String, Value, LazyTableState>,
+    inner: Inner,
 }
 
 /// An object is made of the values put into it, and a script can nest one
@@ -108,8 +243,17 @@ impl Dismantle for Object {
     fn dismantle(&mut self, out: &mut Handover<'_>) {
         // The map is emptied rather than walked in place, so that what it holds
         // is handed over in one pass over it.
-        for (_, value) in core::mem::take(&mut self.inner) {
-            out.push(value);
+        match core::mem::take(&mut self.inner) {
+            Inner::Shared(shared) => {
+                for value in shared.values.into_iter().flatten() {
+                    out.push(value);
+                }
+            }
+            Inner::Map(map) => {
+                for (_, value) in map {
+                    out.push(value);
+                }
+            }
         }
     }
 }
@@ -127,7 +271,7 @@ impl Object {
     #[rune::function(keep, path = Self::new)]
     pub fn new() -> Self {
         Self {
-            inner: HashMap::with_hasher(LazyTableState::default()),
+            inner: Inner::default(),
         }
     }
 
@@ -143,8 +287,71 @@ impl Object {
     #[rune::function(keep, path = Self::with_capacity)]
     pub fn with_capacity(capacity: usize) -> alloc::Result<Self> {
         Ok(Self {
-            inner: HashMap::try_with_capacity_and_hasher(capacity, LazyTableState::default())?,
+            inner: Inner::Map(HashMap::try_with_capacity_and_hasher(
+                capacity,
+                LazyTableState::default(),
+            )?),
         })
+    }
+
+    /// Construct an object out of keys which are shared with other objects, and
+    /// a value for each of them.
+    pub(crate) fn with_keys(
+        keys: Arc<[String]>,
+        slot: usize,
+        values: &mut [Value],
+    ) -> alloc::Result<Self> {
+        let mut shared = Vec::try_with_capacity(values.len())?;
+
+        for value in values {
+            shared.try_push(Some(Value::take(value)))?;
+        }
+
+        Ok(Self {
+            inner: Inner::Shared(Shared {
+                keys,
+                slot,
+                len: shared.len(),
+                values: shared,
+            }),
+        })
+    }
+
+    /// The keys this object shares with others, and which of the keys of its
+    /// unit they are.
+    #[inline(always)]
+    pub(crate) fn shared_keys(&self) -> Option<(&Arc<[String]>, usize)> {
+        match &self.inner {
+            Inner::Shared(shared) => Some((&shared.keys, shared.slot)),
+            Inner::Map(..) => None,
+        }
+    }
+
+    /// Find where the value of a key is among the shared keys.
+    #[inline]
+    pub(crate) fn position(&self, key: &str) -> Option<usize> {
+        match &self.inner {
+            Inner::Shared(shared) => shared.position(key),
+            Inner::Map(..) => None,
+        }
+    }
+
+    /// Get the value at a position returned by [`Object::position`].
+    #[inline(always)]
+    pub(crate) fn get_at(&self, index: usize) -> Option<&Value> {
+        match &self.inner {
+            Inner::Shared(shared) => shared.values.get(index)?.as_ref(),
+            Inner::Map(..) => None,
+        }
+    }
+
+    /// Get the value at a position returned by [`Object::position`].
+    #[inline(always)]
+    pub(crate) fn get_at_mut(&mut self, index: usize) -> Option<&mut Value> {
+        match &mut self.inner {
+            Inner::Shared(shared) => shared.values.get_mut(index)?.as_mut(),
+            Inner::Map(..) => None,
+        }
     }
 
     /// Returns the number of elements in the object.
@@ -159,7 +366,10 @@ impl Object {
     #[inline]
     #[rune::function(keep)]
     pub fn len(&self) -> usize {
-        self.inner.len()
+        match &self.inner {
+            Inner::Shared(shared) => shared.len,
+            Inner::Map(map) => map.len(),
+        }
     }
 
     /// Returns `true` if the object is empty.
@@ -175,7 +385,7 @@ impl Object {
     #[inline]
     #[rune::function(keep)]
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.len() == 0
     }
 
     /// Returns a reference to the value corresponding to the key.
@@ -185,7 +395,10 @@ impl Object {
         String: borrow::Borrow<Q>,
         Q: ?Sized + hash::Hash + cmp::Eq + cmp::Ord,
     {
-        self.inner.get(k)
+        match &self.inner {
+            Inner::Shared(shared) => shared.values.get(shared.position(k)?)?.as_ref(),
+            Inner::Map(map) => map.get(k),
+        }
     }
 
     /// Get the given value at the given index.
@@ -195,7 +408,7 @@ impl Object {
         Q: ?Sized + hash::Hash + cmp::Eq + cmp::Ord,
         T: FromValue,
     {
-        let value = match self.inner.get(k) {
+        let value = match self.get(k) {
             Some(value) => value.clone(),
             None => return Ok(None),
         };
@@ -210,7 +423,13 @@ impl Object {
         String: borrow::Borrow<Q>,
         Q: ?Sized + hash::Hash + cmp::Eq + cmp::Ord,
     {
-        self.inner.get_mut(k)
+        match &mut self.inner {
+            Inner::Shared(shared) => {
+                let index = shared.position(k)?;
+                shared.values.get_mut(index)?.as_mut()
+            }
+            Inner::Map(map) => map.get_mut(k),
+        }
     }
 
     /// Returns `true` if the map contains a value for the specified key.
@@ -220,7 +439,7 @@ impl Object {
         String: borrow::Borrow<Q>,
         Q: ?Sized + hash::Hash + cmp::Eq + cmp::Ord,
     {
-        self.inner.contains_key(k)
+        self.get(k).is_some()
     }
 
     /// Removes a key from the map, returning the value at the key if the key
@@ -231,7 +450,15 @@ impl Object {
         String: borrow::Borrow<Q>,
         Q: ?Sized + hash::Hash + cmp::Eq + cmp::Ord,
     {
-        self.inner.remove(k)
+        match &mut self.inner {
+            Inner::Shared(shared) => {
+                let index = shared.position(k)?;
+                let value = shared.values.get_mut(index)?.take()?;
+                shared.len = shared.len.saturating_sub(1);
+                Some(value)
+            }
+            Inner::Map(map) => map.remove(k),
+        }
     }
 
     /// Inserts a key-value pair into the dynamic object, converting it as
@@ -270,22 +497,53 @@ impl Object {
     #[inline]
     #[rune::function(keep, path = Self::insert)]
     pub fn insert(&mut self, k: String, v: Value) -> alloc::Result<Option<Value>> {
-        self.inner.hasher().init()?;
-        self.inner.try_insert(k, v)
+        if let Inner::Shared(shared) = &mut self.inner {
+            if let Some(slot) = shared
+                .position(k.as_str())
+                .and_then(|index| shared.values.get_mut(index))
+            {
+                let old = slot.replace(v);
+
+                if old.is_none() {
+                    shared.len = shared.len.saturating_add(1);
+                }
+
+                return Ok(old);
+            }
+
+            // The keys are shared, so one cannot be added to them.
+            self.inner = Inner::Map(shared.to_map()?);
+        }
+
+        let Inner::Map(map) = &mut self.inner else {
+            return Ok(None);
+        };
+
+        map.hasher().init()?;
+        map.try_insert(k, v)
     }
 
     /// Take every value in the object apart rather than dropping them where
     /// they are - see [`Worklist::dismantle`].
     pub(crate) fn dismantle(&mut self, work: &mut Worklist) {
-        work.dismantle_all(self.inner.iter_mut().map(|(_, value)| value));
-        self.inner.clear();
+        work.dismantle_all(self.iter_mut().map(|(_, value)| value));
+        self.clear();
     }
 
     /// Clears the object, removing all key-value pairs. Keeps the allocated
     /// memory for reuse.
     #[inline]
     pub fn clear(&mut self) {
-        self.inner.clear();
+        match &mut self.inner {
+            Inner::Shared(shared) => {
+                for value in &mut shared.values {
+                    *value = None;
+                }
+
+                shared.len = 0;
+            }
+            Inner::Map(map) => map.clear(),
+        }
     }
 
     /// Clears the object, removing all key-value pairs. Keeps the allocated
@@ -310,19 +568,27 @@ impl Object {
     /// An iterator visiting all key-value pairs in arbitrary order.
     /// The iterator element type is `(&'a String, &'a Value)`.
     pub fn iter(&self) -> Iter<'_> {
-        self.inner.iter()
+        Iter {
+            inner: match &self.inner {
+                Inner::Shared(shared) => IterKind::Shared {
+                    entries: shared.keys.iter().zip(shared.values.iter()),
+                    len: shared.len,
+                },
+                Inner::Map(map) => IterKind::Map(map.iter()),
+            },
+        }
     }
 
     /// An iterator visiting all keys in arbitrary order.
     /// The iterator element type is `&'a String`.
-    pub fn keys(&self) -> Keys<'_> {
-        self.inner.keys()
+    pub fn keys(&self) -> impl ExactSizeIterator<Item = &String> {
+        self.iter().map(|(key, _)| key)
     }
 
     /// An iterator visiting all values in arbitrary order.
     /// The iterator element type is `&'a Value`.
-    pub fn values(&self) -> Values<'_> {
-        self.inner.values()
+    pub fn values(&self) -> impl ExactSizeIterator<Item = &Value> {
+        self.iter().map(|(_, value)| value)
     }
 
     /// An iterator visiting all key-value pairs in arbitrary order,
@@ -330,7 +596,14 @@ impl Object {
     ///
     /// The iterator element type is `(&'a String, &'a mut Value)`.
     pub fn iter_mut(&mut self) -> IterMut<'_> {
-        self.inner.iter_mut()
+        IterMut {
+            inner: match &mut self.inner {
+                Inner::Shared(shared) => {
+                    IterMutKind::Shared(shared.keys.iter().zip(shared.values.iter_mut()))
+                }
+                Inner::Map(map) => IterMutKind::Map(map.iter_mut()),
+            },
+        }
     }
 
     /// An iterator visiting all keys and values in arbitrary order.
@@ -352,7 +625,7 @@ impl Object {
     pub fn rune_iter(this: Ref<Self>) -> RuneIter {
         // SAFETY: we're holding onto the related reference guard, and making
         // sure that it's dropped after the iterator.
-        let iter = unsafe { this.inner.raw_table().iter() };
+        let iter = unsafe { (*ptr::from_ref::<Self>(&this)).iter() };
         let (_, guard) = Ref::into_raw(this);
         RuneIter { iter, guard }
     }
@@ -376,7 +649,7 @@ impl Object {
     pub fn rune_keys(this: Ref<Self>) -> RuneIterKeys {
         // SAFETY: we're holding onto the related reference guard, and making
         // sure that it's dropped after the iterator.
-        let iter = unsafe { this.inner.raw_table().iter() };
+        let iter = unsafe { (*ptr::from_ref::<Self>(&this)).iter() };
         let (_, guard) = Ref::into_raw(this);
         RuneIterKeys { iter, guard }
     }
@@ -400,7 +673,7 @@ impl Object {
     pub fn rune_values(this: Ref<Self>) -> RuneValues {
         // SAFETY: we're holding onto the related reference guard, and making
         // sure that it's dropped after the iterator.
-        let iter = unsafe { this.inner.raw_table().iter() };
+        let iter = unsafe { (*ptr::from_ref::<Self>(&this)).iter() };
         let (_, guard) = Ref::into_raw(this);
         RuneValues { iter, guard }
     }
@@ -433,12 +706,12 @@ impl Object {
         eq: fn(&Value, &Value, &mut dyn ProtocolCaller) -> Result<bool, VmError>,
         caller: &mut dyn ProtocolCaller,
     ) -> Result<bool, VmError> {
-        if a.inner.len() != b.inner.len() {
+        if a.len() != b.len() {
             return Ok(false);
         }
 
-        for (key, a) in a.inner.iter() {
-            let Some(b) = b.inner.get(key) else {
+        for (key, a) in a.iter() {
+            let Some(b) = b.get(key) else {
                 return Ok(false);
             };
 
@@ -454,7 +727,15 @@ impl Object {
 impl TryClone for Object {
     fn try_clone(&self) -> alloc::Result<Self> {
         Ok(Self {
-            inner: self.inner.try_clone()?,
+            inner: match &self.inner {
+                Inner::Shared(shared) => Inner::Shared(Shared {
+                    keys: shared.keys.clone(),
+                    slot: shared.slot,
+                    values: shared.values.try_clone()?,
+                    len: shared.len,
+                }),
+                Inner::Map(map) => Inner::Map(map.try_clone()?),
+            },
         })
     }
 }
@@ -478,21 +759,30 @@ impl<'a> IntoIterator for &'a mut Object {
 }
 
 impl IntoIterator for Object {
-    type Item = (String, Value);
+    type Item = alloc::Result<(String, Value)>;
     type IntoIter = IntoIter;
 
     /// Creates a consuming iterator, that is, one that moves each key-value
     /// pair out of the object in arbitrary order. The object cannot be used
     /// after calling this.
     fn into_iter(self) -> Self::IntoIter {
-        self.inner.into_iter()
+        IntoIter {
+            inner: match self.inner {
+                Inner::Shared(shared) => IntoIterKind::Shared {
+                    keys: shared.keys,
+                    values: shared.values.into_iter().enumerate(),
+                    len: shared.len,
+                },
+                Inner::Map(map) => IntoIterKind::Map(map.into_iter()),
+            },
+        }
     }
 }
 
 impl fmt::Debug for Object {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_map().entries(self.inner.iter()).finish()
+        f.debug_map().entries(self.iter()).finish()
     }
 }
 
@@ -510,7 +800,7 @@ impl fmt::Debug for Object {
 #[derive(Any)]
 #[rune(item = ::std::object, name = Iter, dismantle)]
 pub struct RuneIter {
-    iter: RawIter<(String, Value)>,
+    iter: Iter<'static>,
     guard: RawAnyGuard,
 }
 
@@ -525,15 +815,12 @@ impl Dismantle for RuneIter {
 impl RuneIter {
     #[rune::function(instance, keep, protocol = NEXT)]
     pub fn next(&mut self) -> Result<Option<(String, Value)>, VmError> {
-        unsafe {
-            let Some(bucket) = self.iter.next() else {
-                return Ok(None);
-            };
+        let Some((key, value)) = self.iter.next() else {
+            return Ok(None);
+        };
 
-            let (key, value) = bucket.as_ref();
-            let key = key.try_clone()?;
-            Ok(Some((key, value.clone())))
-        }
+        let key = key.try_clone()?;
+        Ok(Some((key, value.clone())))
     }
 
     #[rune::function(instance, keep, protocol = SIZE_HINT)]
@@ -574,7 +861,7 @@ impl iter::Iterator for RuneIter {
 #[derive(Any)]
 #[rune(item = ::std::object, name = Keys, dismantle)]
 pub struct RuneIterKeys {
-    iter: RawIter<(String, Value)>,
+    iter: Iter<'static>,
     guard: RawAnyGuard,
 }
 
@@ -589,15 +876,12 @@ impl Dismantle for RuneIterKeys {
 impl RuneIterKeys {
     #[rune::function(instance, keep, protocol = NEXT)]
     pub fn next(&mut self) -> Result<Option<String>, VmError> {
-        unsafe {
-            let Some(bucket) = self.iter.next() else {
-                return Ok(None);
-            };
+        let Some((key, _)) = self.iter.next() else {
+            return Ok(None);
+        };
 
-            let (key, _) = bucket.as_ref();
-            let key = key.try_clone()?;
-            Ok(Some(key))
-        }
+        let key = key.try_clone()?;
+        Ok(Some(key))
     }
 
     #[rune::function(instance, keep, protocol = SIZE_HINT)]
@@ -638,7 +922,7 @@ impl iter::Iterator for RuneIterKeys {
 #[derive(Any)]
 #[rune(item = ::std::object, name = Values, dismantle)]
 pub struct RuneValues {
-    iter: RawIter<(String, Value)>,
+    iter: Iter<'static>,
     guard: RawAnyGuard,
 }
 
@@ -653,14 +937,11 @@ impl Dismantle for RuneValues {
 impl RuneValues {
     #[rune::function(instance, keep, protocol = NEXT)]
     pub fn next(&mut self) -> Result<Option<Value>, VmError> {
-        unsafe {
-            let Some(bucket) = self.iter.next() else {
-                return Ok(None);
-            };
+        let Some((_, value)) = self.iter.next() else {
+            return Ok(None);
+        };
 
-            let (_, value) = bucket.as_ref();
-            Ok(Some(value.clone()))
-        }
+        Ok(Some(value.clone()))
     }
 
     #[rune::function(instance, keep, protocol = SIZE_HINT)]

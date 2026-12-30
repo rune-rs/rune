@@ -8,6 +8,7 @@ use crate::alloc::{self, String};
 use crate::hash::{Hash, IntoHash, ToTypeHash};
 use crate::modules::{cmp, option, result};
 use crate::runtime;
+use crate::runtime::object::MAX_SHARED_KEYS;
 use crate::sync::Arc;
 use crate::ItemBuf;
 
@@ -2899,6 +2900,28 @@ impl Vm {
             return Err(VmError::new(VmErrorKind::MissingStaticString { slot }));
         };
 
+        if let Repr::Any(any) = target.as_ref() {
+            if any.type_hash() == Object::HASH {
+                let mut object = any.borrow_mut::<Object>()?;
+
+                let position =
+                    object_position(&object, &self.unit, &mut self.field_cache, slot, field);
+
+                let old = match position {
+                    Some(position) => object.get_at_mut(position),
+                    None => object.get_mut(field.as_str()),
+                };
+
+                if let Some(old) = old {
+                    self.worklist.replace(old, value.clone());
+                } else {
+                    object.insert(field.as_str().try_to_owned()?, value.clone())?;
+                }
+
+                return Ok(());
+            }
+        }
+
         if Self::try_object_slot_index_set(target, field, value, &mut self.worklist)? {
             return Ok(());
         }
@@ -2983,7 +3006,18 @@ impl Vm {
             Repr::Any(value) if value.type_hash() == Object::HASH => {
                 let object = value.borrow_ref::<Object>()?;
 
-                let Some(value) = object.get(index.as_str()) else {
+                let value = match object_position(
+                    &object,
+                    &self.unit,
+                    &mut self.field_cache,
+                    slot,
+                    index,
+                ) {
+                    Some(position) => object.get_at(position),
+                    None => object.get(index.as_str()),
+                };
+
+                let Some(value) = value else {
                     return Err(VmError::new(VmErrorKind::ObjectIndexMissing { slot }));
                 };
 
@@ -3025,13 +3059,21 @@ impl Vm {
             return Err(VmError::new(VmErrorKind::MissingStaticObjectKeys { slot }));
         };
 
-        let mut object = Object::with_capacity(keys.len())?;
-        let values = self.stack.slice_at_mut(addr, keys.len())?;
+        let object = if keys.is_empty() {
+            Object::new()
+        } else if keys.len() <= MAX_SHARED_KEYS {
+            let values = self.stack.slice_at_mut(addr, keys.len())?;
+            Object::with_keys(keys.clone(), slot, values)?
+        } else {
+            let mut object = Object::with_capacity(keys.len())?;
+            let values = self.stack.slice_at_mut(addr, keys.len())?;
 
-        for (key, value) in keys.iter().zip(values) {
-            let key = String::try_from(key.as_str())?;
-            object.insert(key, take(value))?;
-        }
+            for (key, value) in keys.iter().zip(values) {
+                object.insert(key.try_clone()?, take(value))?;
+            }
+
+            object
+        };
 
         self.store(out, object)?;
         Ok(())
@@ -3484,7 +3526,7 @@ impl Vm {
                 break 'is_match false;
             }
 
-            for key in keys {
+            for key in keys.iter() {
                 if !object.contains_key(key.as_str()) {
                     break 'is_match false;
                 }
@@ -3983,10 +4025,10 @@ impl Vm {
                             fast::arithmetic(InstArithmeticOp::Div, inst, ip, frame)
                         }
                         inst::OpCode::AssignArithmetic => {
-                            fast::assign_arithmetic(inst, ip, frame, &self.field_cache)
+                            fast::assign_arithmetic(inst, ip, frame, &self.field_cache, &self.unit)
                         }
                         inst::OpCode::ObjectIndexGetAt => {
-                            fast::field_get(inst, ip, frame, &self.field_cache)
+                            fast::field_get(inst, ip, frame, &self.field_cache, &self.unit)
                         }
                         inst::OpCode::ObjectIndexSet => {
                             fast::field_set(inst, ip, frame, &self.field_cache, &mut self.worklist)
@@ -4607,6 +4649,27 @@ fn target_value<'a>(
                 return Err(VmErrorKind::MissingStaticString { slot });
             };
 
+            if let Repr::Any(any) = lhs.as_ref() {
+                if any.type_hash() == Object::HASH {
+                    let object = any.borrow_mut::<Object>()?;
+                    let position = object_position(&object, unit, field_cache, slot, field);
+
+                    let value = BorrowMut::try_map(object, |object| match position {
+                        Some(position) => object.get_at_mut(position),
+                        None => object.get_mut(field.as_str()),
+                    });
+
+                    let Ok(value) = value else {
+                        return Err(VmErrorKind::MissingField {
+                            target: any.type_info(),
+                            field: field.as_str().try_to_owned()?,
+                        });
+                    };
+
+                    return Ok(TargetValue::Pair(value, rhs));
+                }
+            }
+
             if let Some(value) = try_object_like_index_get_mut(lhs, field)? {
                 Ok(TargetValue::Pair(value, rhs))
             } else {
@@ -4727,6 +4790,42 @@ fn try_tuple_like_index_get_mut(
         },
         _ => Ok(None),
     }
+}
+
+/// Find where a field of an object is among the keys it shares with others.
+///
+/// The position is only remembered for keys which belong to the unit, since
+/// those stay where they are for as long as the cache is in use. Others might
+/// be freed, and have something else end up at the same address.
+fn object_position(
+    object: &Object,
+    unit: &Unit,
+    cache: &mut FieldCache,
+    slot: usize,
+    field: &str,
+) -> Option<usize> {
+    let (keys, keys_slot) = object.shared_keys()?;
+    let keys_ptr = keys_ptr(keys);
+
+    if let Some(position) = cache.get(keys_ptr, slot) {
+        return Some(position);
+    }
+
+    let position = object.position(field)?;
+
+    if unit
+        .lookup_object_keys(keys_slot)
+        .is_some_and(|k| Arc::ptr_eq(k, keys))
+    {
+        cache.insert(keys_ptr, slot, position);
+    }
+
+    Some(position)
+}
+
+#[inline(always)]
+fn keys_ptr(keys: &Arc<[String]>) -> usize {
+    Arc::as_ptr(keys).cast::<()>() as usize
 }
 
 /// Implementation of getting a mutable string index on an object-like type.
