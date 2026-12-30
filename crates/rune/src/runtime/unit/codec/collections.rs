@@ -1,10 +1,14 @@
 use core::hash::{BuildHasher, Hash};
 use core::mem::size_of;
 
+use because::Context as _;
+
 use crate::alloc::{BTreeMap, Box, HashMap, String, Vec};
 use crate::sync::Arc;
 
-use super::{Decode, Decoder, Encode, Encoder, ReadBytes, UnitFormatError, WriteBytes};
+use super::{
+    Decode, Decoder, Encode, Encoder, ErrorMessage, ReadBytes, UnitFormatError, WriteBytes,
+};
 
 /// Conservative upper bound for `Arc` inner control block (strong + weak counts
 /// plus alignment slack).
@@ -42,7 +46,7 @@ pub(crate) fn write_str(value: &str, encoder: &mut Encoder<'_>) -> Result<(), Un
 pub(crate) fn read_str<'a>(decoder: &mut Decoder<'a>) -> Result<&'a str, UnitFormatError> {
     let len = decoder.read_count()?;
     let bytes = decoder.read_bytes(len)?;
-    core::str::from_utf8(bytes).map_err(|_| UnitFormatError::invalid("invalid UTF-8 string"))
+    core::str::from_utf8(bytes).context(ErrorMessage::InvalidUtf8)
 }
 
 impl<T> Encode for Vec<T>
@@ -125,7 +129,7 @@ where
     fn decode(decoder: &mut Decoder<'_>) -> Result<Self, UnitFormatError> {
         let bytes = size_of::<T>()
             .checked_add(ARC_HEADER_OVERHEAD)
-            .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
         decoder.charge(bytes)?;
         Ok(Arc::try_new(T::decode(decoder)?)?)
     }
@@ -203,7 +207,7 @@ where
         let sort_bytes = self
             .len()
             .checked_mul(size_of::<(&K, &V)>())
-            .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
         encoder.charge(sort_bytes)?;
 
         let mut entries = Vec::try_with_capacity(self.len())?;
@@ -237,14 +241,14 @@ where
         } else {
             len.checked_mul(HASH_BUCKETS_PER_ENTRY)
                 .and_then(|n| n.checked_add(HASH_BASE_BUCKETS))
-                .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?
+                .context(ErrorMessage::AllocationSizeOverflow)?
         };
         let slot_size = size_of::<(K, V)>()
             .checked_add(1)
-            .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
         let table_bytes = buckets
             .checked_mul(slot_size)
-            .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
         decoder.charge(table_bytes)?;
 
         let mut out = Self::with_hasher(S::default());
@@ -257,9 +261,7 @@ where
 
             if let Some((prev, value)) = previous.take() {
                 if prev >= key {
-                    return Err(UnitFormatError::invalid(
-                        "map keys must be strictly increasing",
-                    ));
+                    return Err(ErrorMessage::UnsortedMapKeys.into());
                 }
 
                 out.try_insert(prev, value)?;
@@ -304,10 +306,10 @@ where
         let per_entry = size_of::<(K, V)>()
             .checked_mul(BTREE_ENTRY_MULTIPLIER)
             .and_then(|n| n.checked_add(BTREE_NODE_BASE_OVERHEAD))
-            .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
         let bytes = len
             .checked_mul(per_entry)
-            .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
         decoder.charge(bytes)?;
 
         let mut out = Self::new();
@@ -316,9 +318,7 @@ where
             let key = K::decode(decoder)?;
 
             if out.last_key_value().is_some_and(|(prev, _)| prev >= &key) {
-                return Err(UnitFormatError::invalid(
-                    "map keys must be strictly increasing",
-                ));
+                return Err(ErrorMessage::UnsortedMapKeys.into());
             }
 
             let value = V::decode(decoder)?;
@@ -340,18 +340,14 @@ where
         a: usize,
         b: usize,
     ) -> Result<(), UnitFormatError> {
-        let left = *entries
-            .get(a)
-            .ok_or_else(|| UnitFormatError::invalid("sort index out of bounds"))?;
-        let right = *entries
-            .get(b)
-            .ok_or_else(|| UnitFormatError::invalid("sort index out of bounds"))?;
+        let left = *entries.get(a).context(ErrorMessage::SortIndexOutOfBounds)?;
+        let right = *entries.get(b).context(ErrorMessage::SortIndexOutOfBounds)?;
         *entries
             .get_mut(a)
-            .ok_or_else(|| UnitFormatError::invalid("sort index out of bounds"))? = right;
+            .context(ErrorMessage::SortIndexOutOfBounds)? = right;
         *entries
             .get_mut(b)
-            .ok_or_else(|| UnitFormatError::invalid("sort index out of bounds"))? = left;
+            .context(ErrorMessage::SortIndexOutOfBounds)? = left;
         Ok(())
     }
 
@@ -370,16 +366,16 @@ where
         {
             let right = child
                 .checked_add(1)
-                .ok_or_else(|| UnitFormatError::limit("sort index overflow"))?;
+                .context(ErrorMessage::SortIndexOverflow)?;
 
             if right < end {
                 let left_key = entries
                     .get(child)
-                    .ok_or_else(|| UnitFormatError::invalid("sort index out of bounds"))?
+                    .context(ErrorMessage::SortIndexOutOfBounds)?
                     .0;
                 let right_key = entries
                     .get(right)
-                    .ok_or_else(|| UnitFormatError::invalid("sort index out of bounds"))?
+                    .context(ErrorMessage::SortIndexOutOfBounds)?
                     .0;
 
                 if left_key < right_key {
@@ -389,11 +385,11 @@ where
 
             let root_key = entries
                 .get(root)
-                .ok_or_else(|| UnitFormatError::invalid("sort index out of bounds"))?
+                .context(ErrorMessage::SortIndexOutOfBounds)?
                 .0;
             let child_key = entries
                 .get(child)
-                .ok_or_else(|| UnitFormatError::invalid("sort index out of bounds"))?
+                .context(ErrorMessage::SortIndexOutOfBounds)?
                 .0;
 
             if root_key >= child_key {

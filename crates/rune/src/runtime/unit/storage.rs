@@ -7,7 +7,7 @@ use crate::alloc::prelude::*;
 use crate::alloc::{self, Vec};
 use crate::runtime::Inst;
 
-use super::codec::{ByteReader, ByteWriter, UnitFormatError};
+use super::codec::{ByteReader, ByteWriter, ErrorMessage, UnitFormatError};
 
 /// Compact native-endian bytecode stream with an instruction-boundary table for
 /// diagnostics and validation.
@@ -29,12 +29,12 @@ impl Instructions {
     pub(crate) fn encode(&mut self, inst: Inst) -> Result<(), EncodeError> {
         let start = self.bytes.len();
         let offset = u32::try_from(start).map_err(|_| EncodeError {
-            error: UnitFormatError::limit("instruction byte offset exceeds u32"),
+            error: ErrorMessage::InstructionOffsetTooLarge.into(),
         })?;
 
         if u32::try_from(self.offsets.len()).is_err() {
             return Err(EncodeError {
-                error: UnitFormatError::limit("instruction count exceeds u32"),
+                error: ErrorMessage::InstructionCountTooLarge.into(),
             });
         }
 
@@ -50,7 +50,7 @@ impl Instructions {
         if u32::try_from(self.bytes.len()).is_err() {
             self.bytes.truncate(start);
             return Err(EncodeError {
-                error: UnitFormatError::limit("instruction stream exceeds u32"),
+                error: ErrorMessage::InstructionStreamTooLarge.into(),
             });
         }
 

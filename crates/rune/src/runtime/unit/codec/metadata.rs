@@ -1,3 +1,5 @@
+use because::Context as _;
+
 use crate::alloc::borrow::Cow;
 use crate::alloc::{String, Vec};
 use crate::ast::{ByteIndex, Span};
@@ -11,7 +13,7 @@ use crate::runtime::{
 use crate::{Item, ItemBuf, SourceId};
 
 use super::{
-    codec_enum, codec_struct, read_str, write_str, Decode, Decoder, Encode, Encoder,
+    codec_enum, codec_struct, read_str, write_str, Decode, Decoder, Encode, Encoder, ErrorMessage,
     UnitFormatError,
 };
 
@@ -128,7 +130,7 @@ impl Decode for ItemBuf {
                     let name = read_str(decoder)?;
 
                     if name.len() >= Item::MAX_DATA {
-                        return Err(UnitFormatError::invalid("item component exceeds MAX_DATA"));
+                        return Err(ErrorMessage::ItemComponentTooLong.into());
                     }
 
                     // Each string component carries a 2-byte tag at both ends
@@ -137,7 +139,7 @@ impl Decode for ItemBuf {
                         .len()
                         .checked_add(4)
                         .and_then(|n| n.checked_mul(4))
-                        .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+                        .context(ErrorMessage::AllocationSizeOverflow)?;
                     decoder.charge(charge)?;
 
                     if tag == 0 {
@@ -150,13 +152,13 @@ impl Decode for ItemBuf {
                     let id = usize::decode(decoder)?;
 
                     if id >= Item::MAX_DATA {
-                        return Err(UnitFormatError::invalid("item id exceeds MAX_DATA"));
+                        return Err(ErrorMessage::ItemComponentTooLong.into());
                     }
 
                     decoder.charge(16)?;
                     ComponentRef::Id(id)
                 }
-                _ => return Err(UnitFormatError::invalid("invalid item component tag")),
+                other => return Err(ErrorMessage::InvalidItemComponentTag(other).into()),
             };
 
             item.push(component)?;
@@ -195,7 +197,7 @@ impl Decode for Span {
         let end = u32::decode(decoder)?;
 
         if start > end {
-            return Err(UnitFormatError::invalid("inverted span range"));
+            return Err(ErrorMessage::InvertedSpan.into());
         }
 
         Ok(Self {
@@ -229,7 +231,7 @@ impl Encode for ConstValueBuf {
         if nodes > encoder.limits().constants.max_nodes
             || depth > encoder.limits().constants.max_depth
         {
-            return Err(UnitFormatError::limit("constant exceeds configured limits"));
+            return Err(ErrorMessage::ConstantExceedsLimits.into());
         }
 
         encoder.record_const(depth, nodes);
@@ -248,16 +250,16 @@ impl Decode for ConstValueBuf {
         let len = decoder.read_count()?;
 
         if len == 0 {
-            return Err(UnitFormatError::invalid("constant value is empty"));
+            return Err(ErrorMessage::EmptyConstant.into());
         }
 
         if len > decoder.limits().constants.max_nodes {
-            return Err(UnitFormatError::limit("constant exceeds max_nodes"));
+            return Err(ErrorMessage::ConstantExceedsLimits.into());
         }
 
         decoder.charge_array::<ConstNodeKind>(len)?;
-        let scratch = Self::from_kinds_scratch_bytes(len)
-            .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+        let scratch =
+            Self::from_kinds_scratch_bytes(len).context(ErrorMessage::AllocationSizeOverflow)?;
         decoder.charge(scratch)?;
 
         let mut kinds = Vec::try_with_capacity(len)?;
@@ -267,14 +269,12 @@ impl Decode for ConstValueBuf {
 
             match &kind {
                 ConstNodeKind::Inline(Inline::Empty) => {
-                    return Err(UnitFormatError::invalid("constant cannot contain empty"));
+                    return Err(ErrorMessage::EmptyInlineInConstant.into());
                 }
                 ConstNodeKind::Object { keys }
                     if keys.windows(2).any(|pair| matches!(pair, [a, b] if a >= b)) =>
                 {
-                    return Err(UnitFormatError::invalid(
-                        "constant object keys must be strictly increasing",
-                    ));
+                    return Err(ErrorMessage::UnsortedConstantObjectKeys.into());
                 }
                 _ => {}
             }
@@ -285,10 +285,10 @@ impl Decode for ConstValueBuf {
         Self::from_kinds(kinds, &decoder.limits().constants).map_err(|error| match error {
             ConstNodesError::Alloc(error) => error.into(),
             ConstNodesError::TooDeep { .. } | ConstNodesError::TooLarge { .. } => {
-                UnitFormatError::limit("constant exceeds configured limits")
+                ErrorMessage::ConstantExceedsLimits.into()
             }
             ConstNodesError::Empty | ConstNodesError::Malformed => {
-                UnitFormatError::invalid("constant value is not a tree")
+                ErrorMessage::MalformedConstant.into()
             }
         })
     }

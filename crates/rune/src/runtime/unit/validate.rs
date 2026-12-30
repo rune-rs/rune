@@ -1,17 +1,19 @@
+use because::Context as _;
+
 use crate::alloc::Vec;
 use crate::runtime::inst::{InstRange, InstTarget, Kind};
 use crate::runtime::{Address, Inst, Output};
 use crate::Hash;
 
-use super::codec::{ByteReader, MemoryBudget, UnitFormatError, UnitLimits};
+use super::codec::{ByteReader, ErrorMessage, MemoryBudget, UnitFormatError, UnitLimits};
 use super::{Unit, UnitFn};
 
 #[inline]
-fn ensure(ok: bool, reason: &'static str) -> Result<(), UnitFormatError> {
+fn ensure(ok: bool, message: ErrorMessage) -> Result<(), UnitFormatError> {
     if ok {
         Ok(())
     } else {
-        Err(UnitFormatError::invalid(reason))
+        Err(message.into())
     }
 }
 
@@ -19,7 +21,7 @@ fn ensure(ok: bool, reason: &'static str) -> Result<(), UnitFormatError> {
 fn validate_address(addr: Address, max_items: usize) -> Result<(), UnitFormatError> {
     ensure(
         addr != Address::INVALID && addr.offset() < max_items,
-        "register address out of bounds",
+        ErrorMessage::AddressOutOfBounds,
     )
 }
 
@@ -43,7 +45,7 @@ fn validate_range(addr: Address, count: usize, max_items: usize) -> Result<(), U
         addr.offset()
             .checked_add(count)
             .is_some_and(|end| end <= max_items),
-        "register range out of bounds",
+        ErrorMessage::RegisterRangeOutOfBounds,
     )
 }
 
@@ -57,11 +59,14 @@ fn validate_target(
         InstTarget::Address(addr) => validate_address(addr, max_items),
         InstTarget::Field(addr, slot) => {
             validate_address(addr, max_items)?;
-            ensure(slot < static_strings, "static string slot out of bounds")
+            ensure(
+                slot < static_strings,
+                ErrorMessage::StaticStringSlotOutOfBounds,
+            )
         }
         InstTarget::TupleField(addr, index) => {
             validate_address(addr, max_items)?;
-            ensure(index <= max_items, "tuple field index exceeds limit")
+            ensure(index <= max_items, ErrorMessage::TupleIndexExceedsLimit)
         }
     }
 }
@@ -113,42 +118,42 @@ impl Unit {
                             && logic.storage.is_valid_offset(*offset)
                             && *args <= max_items
                             && captures.is_none_or(|n| n <= max_items),
-                        "invalid function entry metadata",
+                        ErrorMessage::InvalidFunctionEntry,
                     )?;
 
                     let mut reader = logic
                         .storage
                         .cursor_at(*offset)
-                        .ok_or_else(|| UnitFormatError::invalid("function offset out of bounds"))?;
+                        .context(ErrorMessage::InvalidFunctionEntry)?;
                     let inst = Inst::decode_from(&mut reader)?;
                     ensure(
                         matches!(inst.kind, Kind::Allocate { .. }),
-                        "function entry must start with Allocate",
+                        ErrorMessage::FunctionEntryMissingAllocate,
                     )?;
                 }
                 UnitFn::EmptyStruct { hash } => {
                     ensure(
                         logic.rtti.contains_key(hash),
-                        "empty struct constructor missing RTTI",
+                        ErrorMessage::MissingStructRtti,
                     )?;
                 }
                 UnitFn::TupleStruct { hash, args } => {
                     ensure(
                         *args <= max_items && logic.rtti.contains_key(hash),
-                        "invalid tuple struct constructor metadata",
+                        ErrorMessage::InvalidTupleStructMetadata,
                     )?;
                 }
             }
         }
 
         for slot in logic.globals_rev.values() {
-            ensure(*slot < globals, "global slot out of bounds")?;
+            ensure(*slot < globals, ErrorMessage::GlobalSlotOutOfBounds)?;
         }
 
         for keys in &logic.static_object_keys {
             ensure(
                 !keys.windows(2).any(|pair| matches!(pair, [a, b] if a >= b)),
-                "static object keys must be strictly increasing",
+                ErrorMessage::UnsortedStaticObjectKeys,
             )?;
         }
 
@@ -168,7 +173,7 @@ impl Unit {
             } else {
                 rtti.variant_hash
             };
-            ensure(*hash == expected_hash, "RTTI map key mismatch")?;
+            ensure(*hash == expected_hash, ErrorMessage::RttiKeyMismatch)?;
 
             let field_count = rtti.fields.len();
 
@@ -184,8 +189,8 @@ impl Unit {
             for index in rtti.fields.values() {
                 let slot = seen_fields
                     .get_mut(*index)
-                    .ok_or_else(|| UnitFormatError::invalid("RTTI field index out of bounds"))?;
-                ensure(!*slot, "duplicate RTTI field index")?;
+                    .context(ErrorMessage::RttiFieldIndexOutOfBounds)?;
+                ensure(!*slot, ErrorMessage::DuplicateRttiFieldIndex)?;
                 *slot = true;
             }
         }
@@ -194,13 +199,13 @@ impl Unit {
             if let Some(debug) = &self.debug {
                 ensure(
                     debug.globals.len() <= globals,
-                    "debug global count exceeds unit globals",
+                    ErrorMessage::DebugGlobalsExceedUnit,
                 )?;
 
                 for (ip, inst) in &debug.instructions {
                     ensure(
                         *ip < end && logic.storage.is_valid_offset(*ip),
-                        "debug instruction offset out of bounds",
+                        ErrorMessage::DebugInstructionOutOfBounds,
                     )?;
 
                     for label in &inst.labels {
@@ -208,7 +213,7 @@ impl Unit {
                             label.jump().is_none_or(|jump| {
                                 jump == end || logic.storage.is_valid_offset(jump)
                             }),
-                            "debug label jump out of bounds",
+                            ErrorMessage::DebugLabelJumpOutOfBounds,
                         )?;
                     }
                 }
@@ -218,7 +223,7 @@ impl Unit {
                         *ip < end
                             && logic.storage.is_valid_offset(*ip)
                             && debug.functions.contains_key(hash),
-                        "invalid reverse debug function entry",
+                        ErrorMessage::InvalidDebugFunctionRev,
                     )?;
                 }
             }
@@ -231,7 +236,7 @@ impl Unit {
 
             match inst.kind {
                 Kind::Allocate { size } => {
-                    ensure(size <= max_items, "frame size exceeds limit")?;
+                    ensure(size <= max_items, ErrorMessage::FrameSizeExceedsLimit)?;
                 }
                 Kind::Not { addr, out }
                 | Kind::Neg { addr, out }
@@ -297,7 +302,7 @@ impl Unit {
                     validate_range(addr, args, max_items)?;
                     ensure(
                         offset < end && logic.storage.is_valid_offset(offset),
-                        "call offset target invalid",
+                        ErrorMessage::InvalidCallTarget,
                     )?;
                     validate_output(out, max_items)?;
                 }
@@ -322,13 +327,13 @@ impl Unit {
                     value,
                 } => {
                     validate_address(target, max_items)?;
-                    ensure(index <= max_items, "tuple index exceeds limit")?;
+                    ensure(index <= max_items, ErrorMessage::TupleIndexExceedsLimit)?;
                     validate_address(value, max_items)?;
                 }
                 Kind::TupleIndexGetAt { addr, index, out }
                 | Kind::TupleIndexGetBackAt { addr, index, out } => {
                     validate_address(addr, max_items)?;
-                    ensure(index <= max_items, "tuple index exceeds limit")?;
+                    ensure(index <= max_items, ErrorMessage::TupleIndexExceedsLimit)?;
                     validate_output(out, max_items)?;
                 }
                 Kind::ObjectIndexSet {
@@ -337,12 +342,12 @@ impl Unit {
                     value,
                 } => {
                     validate_address(target, max_items)?;
-                    ensure(slot < strings, "static string slot out of bounds")?;
+                    ensure(slot < strings, ErrorMessage::StaticStringSlotOutOfBounds)?;
                     validate_address(value, max_items)?;
                 }
                 Kind::ObjectIndexGetAt { addr, slot, out } | Kind::EqString { addr, slot, out } => {
                     validate_address(addr, max_items)?;
-                    ensure(slot < strings, "static string slot out of bounds")?;
+                    ensure(slot < strings, ErrorMessage::StaticStringSlotOutOfBounds)?;
                     validate_output(out, max_items)?;
                 }
                 Kind::IndexSet {
@@ -358,7 +363,7 @@ impl Unit {
                     validate_output(out, max_items)?;
                 }
                 Kind::Drop { set } => {
-                    ensure(set < drop_sets, "drop set index out of bounds")?;
+                    ensure(set < drop_sets, ErrorMessage::DropSetOutOfBounds)?;
                 }
                 Kind::Swap { a, b } => {
                     validate_address(a, max_items)?;
@@ -371,14 +376,14 @@ impl Unit {
                 Kind::Jump { jump } => {
                     ensure(
                         jump < end && logic.storage.is_valid_offset(jump),
-                        "jump target invalid",
+                        ErrorMessage::InvalidJumpTarget,
                     )?;
                 }
                 Kind::JumpIf { cond, jump } | Kind::JumpIfNot { cond, jump } => {
                     validate_address(cond, max_items)?;
                     ensure(
                         jump < end && logic.storage.is_valid_offset(jump),
-                        "jump target invalid",
+                        ErrorMessage::InvalidJumpTarget,
                     )?;
                 }
                 Kind::Tuple1 { addr, out } => {
@@ -409,7 +414,7 @@ impl Unit {
                     let keys = logic
                         .static_object_keys
                         .get(slot)
-                        .ok_or_else(|| UnitFormatError::invalid("object key slot out of bounds"))?;
+                        .context(ErrorMessage::ObjectKeySlotOutOfBounds)?;
                     validate_output(out, max_items)?;
                     validate_range(addr, keys.len(), max_items)?;
                 }
@@ -421,40 +426,40 @@ impl Unit {
                     let rtti = logic
                         .rtti
                         .get(&hash)
-                        .ok_or_else(|| UnitFormatError::invalid("struct RTTI missing"))?;
+                        .context(ErrorMessage::MissingStructRtti)?;
                     validate_output(out, max_items)?;
                     validate_range(addr, rtti.fields.len(), max_items)?;
                 }
                 Kind::String { slot, out } => {
-                    ensure(slot < strings, "static string slot out of bounds")?;
+                    ensure(slot < strings, ErrorMessage::StaticStringSlotOutOfBounds)?;
                     validate_output(out, max_items)?;
                 }
                 Kind::Bytes { slot, out } => {
-                    ensure(slot < bytes, "static bytes slot out of bounds")?;
+                    ensure(slot < bytes, ErrorMessage::StaticBytesSlotOutOfBounds)?;
                     validate_output(out, max_items)?;
                 }
                 Kind::EqBytes { addr, slot, out } => {
                     validate_address(addr, max_items)?;
-                    ensure(slot < bytes, "static bytes slot out of bounds")?;
+                    ensure(slot < bytes, ErrorMessage::StaticBytesSlotOutOfBounds)?;
                     validate_output(out, max_items)?;
                 }
                 Kind::GlobalGet { slot, out } => {
-                    ensure(slot < globals, "global slot out of bounds")?;
+                    ensure(slot < globals, ErrorMessage::GlobalSlotOutOfBounds)?;
                     validate_output(out, max_items)?;
                 }
                 Kind::GlobalSet { slot, value } => {
-                    ensure(slot < globals, "global slot out of bounds")?;
+                    ensure(slot < globals, ErrorMessage::GlobalSlotOutOfBounds)?;
                     validate_address(value, max_items)?;
                 }
                 Kind::MatchSequence { addr, len, out, .. } => {
-                    ensure(len <= max_items, "sequence match length exceeds limit")?;
+                    ensure(len <= max_items, ErrorMessage::SequenceMatchExceedsLimit)?;
                     validate_address(addr, max_items)?;
                     validate_output(out, max_items)?;
                 }
                 Kind::MatchObject {
                     addr, slot, out, ..
                 } => {
-                    ensure(slot < object_keys, "object key slot out of bounds")?;
+                    ensure(slot < object_keys, ErrorMessage::ObjectKeySlotOutOfBounds)?;
                     validate_address(addr, max_items)?;
                     validate_output(out, max_items)?;
                 }
@@ -476,7 +481,7 @@ impl Unit {
                     validate_address(addr, max_items)?;
                     ensure(
                         jump < end && logic.storage.is_valid_offset(jump),
-                        "iterator jump target invalid",
+                        ErrorMessage::InvalidIterJumpTarget,
                     )?;
                     validate_output(out, max_items)?;
                 }

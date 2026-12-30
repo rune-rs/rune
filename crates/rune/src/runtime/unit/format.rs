@@ -71,12 +71,15 @@
 
 use core::mem::size_of;
 
+use because::Context as _;
+
 use crate::alloc::{Box, Vec};
 use crate::runtime::{DebugInfo, Inst};
 
 use super::codec::{
-    ByteReader, ByteWriter, Decode, Decoder, Encode, Encoder, Endian, EndianReader, FixedDecode,
-    FixedEncode, HighWaterMarks, MemoryBudget, ReadBytes, UnitFormatError, UnitLimits, WriteBytes,
+    ByteReader, ByteWriter, Decode, Decoder, Encode, Encoder, Endian, EndianReader, ErrorMessage,
+    FixedDecode, FixedEncode, HighWaterMarks, MemoryBudget, ReadBytes, UnitFormatError, UnitLimits,
+    WriteBytes,
 };
 use super::{Instructions, Logic, Unit};
 
@@ -124,12 +127,12 @@ impl SectionList {
         let slot = self
             .entries
             .get_mut(self.len)
-            .ok_or_else(|| UnitFormatError::limit("too many encoded sections"))?;
+            .context(ErrorMessage::TooManySections)?;
         *slot = (section_type, byte_len);
         self.len = self
             .len
             .checked_add(1)
-            .ok_or_else(|| UnitFormatError::limit("section count overflow"))?;
+            .context(ErrorMessage::TooManySections)?;
         Ok(())
     }
 
@@ -181,7 +184,7 @@ fn header_byte_len(section_count: usize) -> Result<usize, UnitFormatError> {
 
     let sections_len = section_count
         .checked_mul(SECTION_ENTRY_LEN)
-        .ok_or_else(|| UnitFormatError::limit("section index length overflow"))?;
+        .context(ErrorMessage::AllocationSizeOverflow)?;
 
     let fixed = (ENTRY_OVERHEAD + 1) // KEY_ENDIAN
         + (ENTRY_OVERHEAD + 4) // KEY_MAX_CONST_DEPTH
@@ -191,12 +194,11 @@ fn header_byte_len(section_count: usize) -> Result<usize, UnitFormatError> {
     fixed
         .checked_add(ENTRY_OVERHEAD)
         .and_then(|n| n.checked_add(sections_len))
-        .ok_or_else(|| UnitFormatError::limit("header length overflow"))
+        .context(ErrorMessage::AllocationSizeOverflow)
 }
 
 fn write_tlv(writer: &mut impl WriteBytes, key: u16, value: &[u8]) -> Result<(), UnitFormatError> {
-    let len = u16::try_from(value.len())
-        .map_err(|_| UnitFormatError::limit("header entry value exceeds u16"))?;
+    let len = u16::try_from(value.len()).context(ErrorMessage::IntegerExceedsU16)?;
     key.encode_fixed(writer)?;
     len.encode_fixed(writer)?;
     writer.write_bytes(value)
@@ -210,9 +212,8 @@ fn write_section_index(
     let index_len = sections
         .len()
         .checked_mul(SECTION_ENTRY_LEN)
-        .ok_or_else(|| UnitFormatError::limit("section index length overflow"))?;
-    let index_len_u16 = u16::try_from(index_len)
-        .map_err(|_| UnitFormatError::limit("section index exceeds u16"))?;
+        .context(ErrorMessage::AllocationSizeOverflow)?;
+    let index_len_u16 = u16::try_from(index_len).context(ErrorMessage::SectionIndexTooLarge)?;
 
     KEY_SECTIONS.encode_fixed(writer)?;
     index_len_u16.encode_fixed(writer)?;
@@ -220,10 +221,8 @@ fn write_section_index(
     let mut offset = body_start;
 
     for &(section_type, len) in sections {
-        let offset_u64 = u64::try_from(offset)
-            .map_err(|_| UnitFormatError::limit("section offset exceeds u64"))?;
-        let len_u64 =
-            u64::try_from(len).map_err(|_| UnitFormatError::limit("section length exceeds u64"))?;
+        let offset_u64 = u64::try_from(offset).context(ErrorMessage::IntegerExceedsU64)?;
+        let len_u64 = u64::try_from(len).context(ErrorMessage::IntegerExceedsU64)?;
 
         section_type.encode_fixed(writer)?;
         offset_u64.encode_fixed(writer)?;
@@ -231,7 +230,7 @@ fn write_section_index(
 
         offset = offset
             .checked_add(len)
-            .ok_or_else(|| UnitFormatError::limit("section offset overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
     }
 
     Ok(())
@@ -251,7 +250,7 @@ where
     let len = encoder
         .len()
         .checked_sub(start)
-        .ok_or_else(|| UnitFormatError::invalid("invalid section byte length"))?;
+        .context(ErrorMessage::InvalidSectionLength)?;
     sections.push(section_type, len)
 }
 
@@ -268,7 +267,7 @@ where
     let value = T::decode(&mut decoder)?;
 
     if !decoder.is_empty() {
-        return Err(UnitFormatError::invalid("trailing bytes in section"));
+        return Err(ErrorMessage::TrailingSectionBytes.into());
     }
 
     Ok(value)
@@ -281,15 +280,13 @@ fn parse_sections<'a>(
     include_debug: bool,
 ) -> Result<SectionSlices<'a>, UnitFormatError> {
     if !raw.len().is_multiple_of(SECTION_ENTRY_LEN) {
-        return Err(UnitFormatError::invalid(
-            "section index length is not a multiple of entry size",
-        ));
+        return Err(ErrorMessage::InvalidSectionIndexLength.into());
     }
 
     let body_len = bytes
         .len()
         .checked_sub(body_start)
-        .ok_or_else(UnitFormatError::truncated)?;
+        .context(ErrorMessage::Truncated)?;
     let mut reader = EndianReader::new(raw, Endian::Little);
     let mut prev_type: Option<u16> = None;
     let mut total_bytes = 0usize;
@@ -301,39 +298,35 @@ fn parse_sections<'a>(
 
         if let Some(prev) = prev_type {
             if prev >= section_type {
-                return Err(UnitFormatError::invalid(
-                    "section types must be strictly increasing",
-                ));
+                return Err(ErrorMessage::SectionTypesOutOfOrder.into());
             }
         }
 
         prev_type = Some(section_type);
 
         let offset = usize::try_from(u64::decode_fixed(&mut reader)?)
-            .map_err(|_| UnitFormatError::limit("section offset exceeds platform usize"))?;
+            .context(ErrorMessage::IntegerExceedsUsize)?;
         let len = usize::try_from(u64::decode_fixed(&mut reader)?)
-            .map_err(|_| UnitFormatError::limit("section length exceeds platform usize"))?;
+            .context(ErrorMessage::IntegerExceedsUsize)?;
 
         if offset < body_start {
-            return Err(UnitFormatError::invalid(
-                "section offset points inside preamble or header",
-            ));
+            return Err(ErrorMessage::SectionOffsetInHeader.into());
         }
 
         let end = offset
             .checked_add(len)
-            .ok_or_else(|| UnitFormatError::limit("section end overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
 
         if end > bytes.len() {
-            return Err(UnitFormatError::truncated());
+            return Err(ErrorMessage::Truncated.into());
         }
 
         total_bytes = total_bytes
             .checked_add(len)
-            .ok_or_else(|| UnitFormatError::limit("total section size overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
 
         if total_bytes > body_len {
-            return Err(UnitFormatError::invalid("overlapping section ranges"));
+            return Err(ErrorMessage::OverlappingSections.into());
         }
 
         if end > max_end {
@@ -351,9 +344,7 @@ fn parse_sections<'a>(
                     continue;
                 }
 
-                let slice = bytes
-                    .get(offset..end)
-                    .ok_or_else(UnitFormatError::truncated)?;
+                let slice = bytes.get(offset..end).context(ErrorMessage::Truncated)?;
 
                 match section_type {
                     SECTION_DEBUG_INSTRUCTIONS => slices.debug_instructions = Some(slice),
@@ -366,77 +357,41 @@ fn parse_sections<'a>(
                 }
             }
             SECTION_INSTRUCTIONS => {
-                slices.instructions = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.instructions =
+                    Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             SECTION_FUNCTIONS => {
-                slices.functions = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.functions = Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             SECTION_STATIC_STRINGS => {
-                slices.static_strings = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.static_strings =
+                    Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             SECTION_STATIC_BYTES => {
-                slices.static_bytes = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.static_bytes =
+                    Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             SECTION_STATIC_OBJECT_KEYS => {
-                slices.static_object_keys = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.static_object_keys =
+                    Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             SECTION_DROP_SETS => {
-                slices.drop_sets = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.drop_sets = Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             SECTION_RTTI => {
-                slices.rtti = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.rtti = Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             SECTION_CONSTANTS => {
-                slices.constants = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.constants = Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             SECTION_GLOBALS => {
-                slices.globals = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.globals = Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             SECTION_GLOBALS_REV => {
-                slices.globals_rev = Some(
-                    bytes
-                        .get(offset..end)
-                        .ok_or_else(UnitFormatError::truncated)?,
-                );
+                slices.globals_rev = Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             _ if section_type & SECTION_CRITICAL_MASK != 0 => {
-                return Err(UnitFormatError::invalid("unknown critical section"));
+                return Err(ErrorMessage::UnknownCriticalSection(section_type).into());
             }
             _ => {
                 // Unknown optional sections are skipped via the header index
@@ -446,7 +401,7 @@ fn parse_sections<'a>(
     }
 
     if max_end != bytes.len() {
-        return Err(UnitFormatError::invalid("trailing bytes in container"));
+        return Err(ErrorMessage::TrailingContainerBytes.into());
     }
 
     Ok(slices)
@@ -459,19 +414,20 @@ fn parse_header<'a>(
     let mut preamble = EndianReader::new(bytes, Endian::Little);
 
     if preamble.read_bytes(MAGIC.len())? != MAGIC {
-        return Err(UnitFormatError::invalid("bad unit magic"));
+        return Err(ErrorMessage::BadMagic.into());
     }
 
-    if u32::decode_fixed(&mut preamble)? != MAJOR_VERSION {
-        return Err(UnitFormatError::invalid("unsupported unit version"));
+    let version = u32::decode_fixed(&mut preamble)?;
+
+    if version != MAJOR_VERSION {
+        return Err(ErrorMessage::UnsupportedVersion(version).into());
     }
 
     let header_len = u32::decode_fixed(&mut preamble)?;
-    let header_len = usize::try_from(header_len)
-        .map_err(|_| UnitFormatError::limit("header length exceeds platform usize"))?;
+    let header_len = usize::try_from(header_len).context(ErrorMessage::IntegerExceedsUsize)?;
     let body_start = PREAMBLE_LEN
         .checked_add(header_len)
-        .ok_or_else(|| UnitFormatError::limit("header end overflow"))?;
+        .context(ErrorMessage::AllocationSizeOverflow)?;
     let header_bytes = preamble.read_bytes(header_len)?;
 
     let mut header = EndianReader::new(header_bytes, Endian::Little);
@@ -487,9 +443,7 @@ fn parse_header<'a>(
 
         if let Some(prev) = prev_key {
             if prev >= key {
-                return Err(UnitFormatError::invalid(
-                    "header keys must be strictly increasing",
-                ));
+                return Err(ErrorMessage::HeaderKeysOutOfOrder.into());
             }
         }
 
@@ -502,10 +456,7 @@ fn parse_header<'a>(
         match key {
             KEY_ENDIAN => {
                 let raw = u8::decode_fixed(&mut field)?;
-                endian = Some(
-                    Endian::from_u8(raw)
-                        .ok_or_else(|| UnitFormatError::invalid("invalid endianness value"))?,
-                );
+                endian = Some(Endian::from_u8(raw).context(ErrorMessage::InvalidEndianness(raw))?);
             }
             KEY_SECTIONS => {
                 sections = Some(parse_sections(bytes, body_start, value, limits.debug)?);
@@ -521,7 +472,7 @@ fn parse_header<'a>(
                 max_items = Some(usize::decode_fixed(&mut field)?);
             }
             _ if key & KEY_CRITICAL_MASK != 0 => {
-                return Err(UnitFormatError::invalid("unknown critical header key"));
+                return Err(ErrorMessage::UnknownCriticalHeaderKey(key).into());
             }
             _ => {
                 // Unknown optional entries are ignored so new metadata can be
@@ -531,28 +482,23 @@ fn parse_header<'a>(
         }
 
         if !field.is_empty() {
-            return Err(UnitFormatError::invalid("trailing bytes in header value"));
+            return Err(ErrorMessage::TrailingHeaderBytes.into());
         }
     }
 
-    let endian = endian.ok_or_else(|| UnitFormatError::invalid("missing endianness header"))?;
-    let sections =
-        sections.ok_or_else(|| UnitFormatError::invalid("missing section index header"))?;
+    let endian = endian.context(ErrorMessage::MissingHeaderEndian)?;
+    let sections = sections.context(ErrorMessage::MissingHeaderSections)?;
     let marks = HighWaterMarks {
-        max_depth: max_depth
-            .ok_or_else(|| UnitFormatError::invalid("missing max const depth header"))?,
-        max_nodes: max_nodes
-            .ok_or_else(|| UnitFormatError::invalid("missing max const nodes header"))?,
-        max_items: max_items.ok_or_else(|| UnitFormatError::invalid("missing max items header"))?,
+        max_depth: max_depth.context(ErrorMessage::MissingHeaderMaxConstDepth)?,
+        max_nodes: max_nodes.context(ErrorMessage::MissingHeaderMaxConstNodes)?,
+        max_items: max_items.context(ErrorMessage::MissingHeaderMaxItems)?,
     };
 
     if marks.max_depth > limits.constants.max_depth
         || marks.max_nodes > limits.constants.max_nodes
         || marks.max_items > limits.max_items
     {
-        return Err(UnitFormatError::limit(
-            "unit header exceeds configured limits",
-        ));
+        return Err(ErrorMessage::HeaderExceedsLimits.into());
     }
 
     Ok(ParsedHeader {
@@ -727,11 +673,11 @@ impl Unit {
         let header_len = header_byte_len(sections.len)?;
         let body_start = PREAMBLE_LEN
             .checked_add(header_len)
-            .ok_or_else(|| UnitFormatError::limit("header end overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
         let total = body_start
             .checked_add(body_len)
             .filter(|n| *n <= limits.max_bytes)
-            .ok_or_else(|| UnitFormatError::limit("container exceeds max_bytes"))?;
+            .context(ErrorMessage::ContainerExceedsMaxBytes)?;
 
         budget.charge(total)?;
 
@@ -739,16 +685,15 @@ impl Unit {
         let mut header_writer = Encoder::writing(&mut out, Endian::Little, limits, &mut budget);
         header_writer.write_bytes(MAGIC)?;
         MAJOR_VERSION.encode_fixed(&mut header_writer)?;
-        let header_len_u32 = u32::try_from(header_len)
-            .map_err(|_| UnitFormatError::limit("header length exceeds u32"))?;
+        let header_len_u32 = u32::try_from(header_len).context(ErrorMessage::IntegerExceedsU32)?;
         header_len_u32.encode_fixed(&mut header_writer)?;
 
-        let max_depth_u32 = u32::try_from(marks.max_depth)
-            .map_err(|_| UnitFormatError::limit("max constant depth exceeds u32"))?;
-        let max_nodes_u32 = u32::try_from(marks.max_nodes)
-            .map_err(|_| UnitFormatError::limit("max constant nodes exceeds u32"))?;
-        let max_items_u32 = u32::try_from(marks.max_items)
-            .map_err(|_| UnitFormatError::limit("max items exceeds u32"))?;
+        let max_depth_u32 =
+            u32::try_from(marks.max_depth).context(ErrorMessage::IntegerExceedsU32)?;
+        let max_nodes_u32 =
+            u32::try_from(marks.max_nodes).context(ErrorMessage::IntegerExceedsU32)?;
+        let max_items_u32 =
+            u32::try_from(marks.max_items).context(ErrorMessage::IntegerExceedsU32)?;
 
         write_tlv(&mut header_writer, KEY_ENDIAN, &[endian.as_u8()])?;
         write_section_index(&mut header_writer, sections.as_slice(), body_start)?;
@@ -824,7 +769,7 @@ impl Unit {
     /// during loading.
     pub fn decode(bytes: &[u8], limits: &UnitLimits) -> Result<Self, UnitFormatError> {
         if bytes.len() > limits.max_bytes {
-            return Err(UnitFormatError::limit("container exceeds max_bytes"));
+            return Err(ErrorMessage::ContainerExceedsMaxBytes.into());
         }
 
         let header = parse_header(bytes, limits)?;
@@ -958,17 +903,15 @@ impl Decode for Instructions {
                 let offset = raw
                     .len()
                     .checked_sub(cursor.remaining())
-                    .ok_or_else(|| UnitFormatError::invalid("instruction offset underflow"))?;
-                let offset = u32::try_from(offset)
-                    .map_err(|_| UnitFormatError::limit("instruction offset exceeds u32"))?;
+                    .context(ErrorMessage::InstructionOffsetUnderflow)?;
+                let offset =
+                    u32::try_from(offset).context(ErrorMessage::InstructionOffsetTooLarge)?;
                 offsets.try_push(offset)?;
                 Inst::decode_from(&mut cursor)?;
             }
 
             if !cursor.is_empty() {
-                return Err(UnitFormatError::invalid(
-                    "trailing bytes in instruction stream",
-                ));
+                return Err(ErrorMessage::TrailingInstructionBytes.into());
             }
 
             let bytes = Vec::try_from(raw)?;
@@ -979,17 +922,15 @@ impl Decode for Instructions {
             let mut writer = ByteWriter::new(&mut bytes);
 
             for _ in 0..count {
-                let offset = u32::try_from(writer.len())
-                    .map_err(|_| UnitFormatError::limit("instruction offset exceeds u32"))?;
+                let offset =
+                    u32::try_from(writer.len()).context(ErrorMessage::InstructionOffsetTooLarge)?;
                 offsets.try_push(offset)?;
                 let inst = Inst::decode_from(&mut cursor)?;
                 inst.encode_into(&mut writer)?;
             }
 
             if !cursor.is_empty() {
-                return Err(UnitFormatError::invalid(
-                    "trailing bytes in instruction stream",
-                ));
+                return Err(ErrorMessage::TrailingInstructionBytes.into());
             }
 
             Ok(Self::from_parts(bytes, offsets))
