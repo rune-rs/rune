@@ -1763,7 +1763,7 @@ struct StepFor<'a, 'hir> {
     break_label: Label,
     inner_loop_scope: ScopeHandle,
     bindings: Linear<'a, 'hir>,
-    binding: Address<'a, 'hir>,
+    binding: Option<Address<'a, 'hir>>,
     into_iter: Option<Address<'a, 'hir>>,
     iter: Address<'a, 'hir>,
     next_offset: Option<Address<'a, 'hir>>,
@@ -1989,7 +1989,9 @@ impl<'a, 'hir> Step<'a, 'hir> {
                     next_offset.free()?;
                 }
 
-                binding.free()?;
+                if let Some(binding) = binding {
+                    binding.free()?;
+                }
                 if let Some(into_iter) = into_iter {
                     into_iter.free()?;
                 }
@@ -3097,10 +3099,31 @@ fn call_ids(
 /// else is assumed to write, since finding out would mean walking the whole
 /// expression - which is what the driver is here to avoid.
 fn writes_nothing(cx: &Ctxt<'_, '_, '_>, id: hir::ExprId) -> bool {
-    matches!(
-        cx.exprs.get(id).kind,
-        hir::ExprKind::Lit(..) | hir::ExprKind::Variable(..) | hir::ExprKind::Type(..)
-    )
+    writes_nothing_depth(cx, id, 16)
+}
+
+fn writes_nothing_depth(cx: &Ctxt<'_, '_, '_>, id: hir::ExprId, depth: u8) -> bool {
+    if depth == 0 {
+        return false;
+    }
+
+    let next = depth - 1;
+
+    match cx.exprs.get(id).kind {
+        hir::ExprKind::Lit(..) | hir::ExprKind::Variable(..) | hir::ExprKind::Type(..) => true,
+        hir::ExprKind::FieldAccess(f) => writes_nothing_depth(cx, f.expr, next),
+        hir::ExprKind::Index(i) => {
+            writes_nothing_depth(cx, i.target, next) && writes_nothing_depth(cx, i.index, next)
+        }
+        hir::ExprKind::Unary(u) => writes_nothing_depth(cx, u.expr, next),
+        hir::ExprKind::Group(e) => writes_nothing_depth(cx, e, next),
+        hir::ExprKind::Binary(b) => {
+            !b.op.is_assign()
+                && writes_nothing_depth(cx, b.lhs, next)
+                && writes_nothing_depth(cx, b.rhs, next)
+        }
+        _ => false,
+    }
 }
 
 /// Start assembling a sequence of expressions into a linear run of addresses.
@@ -3864,7 +3887,7 @@ fn for_body<'a, 'hir>(
             break_label,
             inner_loop_scope,
             bindings,
-            binding,
+            binding: Some(binding),
             into_iter: Some(into_iter),
             iter,
             next_offset,
@@ -3887,8 +3910,6 @@ fn for_range_body<'a, 'hir>(
     let end_label = cx.asm.new_label("for_end");
     let break_label = cx.asm.new_label("for_break");
 
-    let binding = cx.scopes.alloc(&hir.binding)?.with_name("binding");
-
     cx.asm.label(&continue_label)?;
 
     cx.breaks.push(Break {
@@ -3898,6 +3919,69 @@ fn for_range_body<'a, 'hir>(
         output: None,
         drop: None,
     })?;
+
+    if matches!(hir.binding.pat.kind, hir::PatKind::Ignore) {
+        cx.asm.iter_range_next(
+            cur.addr(),
+            end.addr(),
+            &end_label,
+            &hir.binding,
+            Output::discard(),
+        )?;
+        let inner_loop_scope = cx.scopes.child(&hir.body)?;
+
+        return Ok(Completed::Next(
+            Step::For(Box::try_new(StepFor {
+                span,
+                continue_label,
+                end_label,
+                break_label,
+                inner_loop_scope,
+                bindings: Linear::empty(),
+                binding: None,
+                into_iter: None,
+                iter: cur,
+                next_offset: Some(end),
+                body: Any::ignore(span),
+            })?),
+            Current::Block(&hir.body),
+        ));
+    }
+
+    if let hir::PatKind::Path(hir::PatPathKind::Ident(name)) = hir.binding.pat.kind {
+        let inner_loop_scope = cx.scopes.child(&hir.body)?;
+        let binding = cx.scopes.alloc(&hir.binding)?.with_name("binding");
+
+        cx.asm.iter_range_next(
+            cur.addr(),
+            end.addr(),
+            &end_label,
+            &hir.binding,
+            binding.output(),
+        )?;
+
+        cx.scopes.define(&hir.binding, *name, &binding)?;
+        binding.forget()?;
+
+        return Ok(Completed::Next(
+            Step::For(Box::try_new(StepFor {
+                span,
+                continue_label,
+                end_label,
+                break_label,
+                inner_loop_scope,
+                bindings: Linear::empty(),
+                binding: None,
+                into_iter: None,
+                iter: cur,
+                next_offset: Some(end),
+                body: Any::ignore(span),
+            })?),
+            Current::Block(&hir.body),
+        ));
+    }
+
+    let binding = cx.scopes.alloc(&hir.binding)?.with_name("binding");
 
     cx.asm.iter_range_next(
         cur.addr(),
@@ -3937,7 +4021,7 @@ fn for_range_body<'a, 'hir>(
             break_label,
             inner_loop_scope,
             bindings,
-            binding,
+            binding: Some(binding),
             into_iter: None,
             iter: cur,
             next_offset: Some(end),
@@ -4166,10 +4250,22 @@ where
 
         match stmt {
             hir::Stmt::Local(local_hir) => {
-                // The initialiser is assembled into a deferred address which
-                // the pattern is then bound against, so that it goes over the
-                // work stack rather than through a callback.
-                let value = cx.scopes.defer(&local_hir.pat);
+                let value = if local_hir.else_expr.is_none()
+                    && matches!(
+                        local_hir.pat.pat.kind,
+                        hir::PatKind::Path(hir::PatPathKind::Ident(..))
+                    ) {
+                    cx.scopes.alloc_any(&local_hir.pat)?
+                } else if local_hir.else_expr.is_none()
+                    && matches!(local_hir.pat.pat.kind, hir::PatKind::Ignore)
+                {
+                    Any::ignore(&local_hir.pat)
+                } else {
+                    // The initialiser is assembled into a deferred address which
+                    // the pattern is then bound against, so that it goes over the
+                    // work stack rather than through a callback.
+                    cx.scopes.defer(&local_hir.pat)
+                };
 
                 return Ok(Completed::Next(
                     Step::Block {
@@ -4295,27 +4391,39 @@ where
             if let Some(stmt_needs) = stmt_needs {
                 match stmt {
                     Some(hir::Stmt::Local(local_hir)) if !diverging => {
-                        let addr = stmt_needs.into_addr()?;
+                        match (local_hir.else_expr, local_hir.pat.pat.kind) {
+                            (None, hir::PatKind::Path(hir::PatPathKind::Ident(name))) => {
+                                let addr = stmt_needs.into_addr()?;
+                                cx.scopes.define(&local_hir.pat, *name, &addr)?;
+                                addr.forget()?;
+                            }
+                            (None, hir::PatKind::Ignore) => {
+                                stmt_needs.free()?;
+                            }
+                            _ => {
+                                let addr = stmt_needs.into_addr()?;
 
-                        let mut load =
-                            |cx: &mut Ctxt<'a, 'hir, '_>, needs: &mut dyn Needs<'a, 'hir>| {
-                                needs.assign_addr(cx, addr.addr())?;
-                                Ok(Asm::new(&local_hir.pat, ()))
-                            };
+                                let mut load =
+                                    |cx: &mut Ctxt<'a, 'hir, '_>, needs: &mut dyn Needs<'a, 'hir>| {
+                                        needs.assign_addr(cx, addr.addr())?;
+                                        Ok(Asm::new(&local_hir.pat, ()))
+                                    };
 
-                        let asm = pattern_else(
-                            cx,
-                            &local_hir.pat,
-                            local_hir.else_expr,
-                            |cx, false_label| {
-                                pat_binding(cx, &local_hir.pat, false_label, &mut load)
-                            },
-                        )?;
+                                let asm = pattern_else(
+                                    cx,
+                                    &local_hir.pat,
+                                    local_hir.else_expr,
+                                    |cx, false_label| {
+                                        pat_binding(cx, &local_hir.pat, false_label, &mut load)
+                                    },
+                                )?;
 
-                        addr.free()?;
+                                addr.free()?;
 
-                        if asm.diverging() && diverge.is_none() {
-                            diverge = Some(local_hir);
+                                if asm.diverging() && diverge.is_none() {
+                                    diverge = Some(local_hir);
+                                }
+                            }
                         }
                     }
                     _ => {
@@ -5310,7 +5418,9 @@ where
                 next_offset.free()?;
             }
 
-            binding.free()?;
+            if let Some(binding) = binding {
+                binding.free()?;
+            }
             if let Some(into_iter) = into_iter {
                 into_iter.free()?;
             }
