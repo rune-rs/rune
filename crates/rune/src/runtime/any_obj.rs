@@ -448,7 +448,8 @@ impl AnyObj {
     /// Try to borrow a reference to the interior value while checking for
     /// exclusive access.
     ///
-    /// Returns `None` if the interior type is not `T`.
+    /// Returns `None` if the interior type is not `T`, or if it is only available
+    /// by shared reference.
     ///
     /// This prevents other exclusive accesses from being performed while the
     /// guard returned from this function is alive.
@@ -458,7 +459,7 @@ impl AnyObj {
     {
         let vtable = vtable(self);
 
-        if !vtable.is::<T>() {
+        if !vtable.is::<T>() || !vtable.is_mutable() {
             return Ok(None);
         }
 

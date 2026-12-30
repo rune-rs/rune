@@ -205,6 +205,18 @@ fn any_ref_from_ref() {
     assert!(any.downcast::<Thing>().is_err());
 }
 
+/// A value which is only borrowed must not be handed out for writing, or safe
+/// code would write through a shared reference.
+#[test]
+fn a_shared_reference_cannot_be_borrowed_mutably() {
+    let v = Thing(10u32);
+
+    let any = unsafe { AnyObj::from_ref(&v).unwrap() };
+    assert!(any.try_borrow_mut::<Thing>().unwrap().is_none());
+    assert!(any.borrow_mut::<Thing>().is_err());
+    assert!(any.try_borrow_ref::<Thing>().unwrap().is_some());
+}
+
 #[test]
 fn any_ref_downcast_borrow_ref() {
     let t = Thing(1u32);

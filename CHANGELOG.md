@@ -353,6 +353,8 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Fixed
 
+- `AnyObj::try_borrow_mut` returns `None` for a value which is only available by
+  shared reference. It used to give out mutable access to it.
 - A script with an object whose keys are not written in alphabetical order, such
   as `#{b: 1, a: 2}`, can be loaded from bytecode. It used to fail with "Static
   object keys must be strictly increasing".
