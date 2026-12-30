@@ -344,7 +344,7 @@ mod tests {
             },
             Kind::Select {
                 addr: Address::new(7),
-                len: u32::MAX as usize,
+                table: u32::MAX as usize,
                 value: Output::keep(9),
             },
             Kind::LoadFn {

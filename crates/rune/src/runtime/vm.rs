@@ -1449,22 +1449,28 @@ impl Vm {
     fn op_select(
         &mut self,
         addr: Address,
-        len: usize,
+        table: usize,
         value: Output,
     ) -> Result<Option<Select>, VmError> {
+        let Some(branches) = self.unit.lookup_jump_table(table) else {
+            return Err(VmError::new(VmErrorKind::MissingJumpTable { table }));
+        };
+
         let futures = futures_util::stream::FuturesUnordered::new();
 
-        for (branch, value) in self.stack.slice_at(addr, len)?.iter().enumerate() {
+        for (&branch_ip, value) in branches
+            .iter()
+            .zip(self.stack.slice_at(addr, branches.len())?)
+        {
             let future = value.clone().into_mut::<Future>()?;
 
             if !future.is_completed() {
-                futures.push(SelectFuture::new(self.ip + branch, future));
+                futures.push(SelectFuture::new(self.unit.translate(branch_ip)?, future));
             }
         }
 
         if futures.is_empty() {
             self.store(value, ())?;
-            self.ip = self.ip.wrapping_add(len);
             return Ok(None);
         }
 
@@ -3467,7 +3473,7 @@ impl Vm {
                 }
                 inst::OpCode::Select => {
                     let body = decode_body!(inst::body::Select);
-                    if let Some(select) = self.op_select(body.addr, body.len, body.value)? {
+                    if let Some(select) = self.op_select(body.addr, body.table, body.value)? {
                         return Ok(VmHalt::Awaited(Awaited::Select(select, body.value)));
                     }
                 }

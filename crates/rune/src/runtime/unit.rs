@@ -62,6 +62,8 @@ pub struct Logic {
     pub(crate) static_object_keys: Vec<Box<[String]>>,
     /// Drop sets.
     pub(crate) drop_sets: Vec<Arc<[Address]>>,
+    /// Jump tables.
+    pub(crate) jump_tables: Vec<Arc<[usize]>>,
     /// Runtime information for types.
     pub(crate) rtti: hash::Map<Arc<Rtti>>,
     /// Named constants
@@ -101,6 +103,7 @@ impl Unit {
         static_bytes: Vec<Vec<u8>>,
         static_object_keys: Vec<Box<[String]>>,
         drop_sets: Vec<Arc<[Address]>>,
+        jump_tables: Vec<Arc<[usize]>>,
         rtti: hash::Map<Arc<Rtti>>,
         debug: Option<Box<DebugInfo>>,
         constants: hash::Map<ConstValueBuf>,
@@ -115,6 +118,7 @@ impl Unit {
                 static_bytes,
                 static_object_keys,
                 drop_sets,
+                jump_tables,
                 rtti,
                 constants,
                 globals,
@@ -161,6 +165,12 @@ impl Unit {
     #[inline]
     pub(crate) fn iter_static_drop_sets(&self) -> impl Iterator<Item = &[Address]> + '_ {
         self.logic.drop_sets.iter().map(|v| &**v)
+    }
+
+    #[cfg(feature = "cli")]
+    #[inline]
+    pub(crate) fn iter_jump_tables(&self) -> impl Iterator<Item = &[usize]> + '_ {
+        self.logic.jump_tables.iter().map(|v| &**v)
     }
 
     /// Iterate over all constants in the unit.
@@ -215,6 +225,11 @@ impl Unit {
     #[inline]
     pub(crate) fn lookup_drop_set(&self, set: usize) -> Option<&[Address]> {
         Some(self.logic.drop_sets.get(set)?)
+    }
+
+    #[inline]
+    pub(crate) fn lookup_jump_table(&self, table: usize) -> Option<&[usize]> {
+        Some(self.logic.jump_tables.get(table)?)
     }
 
     /// Lookup run-time information for the given type hash.

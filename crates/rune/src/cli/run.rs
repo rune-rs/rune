@@ -186,6 +186,7 @@ pub(super) async fn run(
         let mut strings = unit.iter_static_strings().peekable();
         let mut bytes = unit.iter_static_bytes().peekable();
         let mut drop_sets = unit.iter_static_drop_sets().peekable();
+        let mut jump_tables = unit.iter_jump_tables().peekable();
         let mut keys = unit.iter_static_object_keys().peekable();
         let mut constants = unit.iter_constants().peekable();
         let mut globals = unit.iter_globals().peekable();
@@ -231,6 +232,14 @@ pub(super) async fn run(
 
             for (i, set) in drop_sets.enumerate() {
                 writeln!(io.stdout, "{i} = {set:?}")?;
+            }
+        }
+
+        if jump_tables.peek().is_some() {
+            writeln!(io.stdout, "# jump tables")?;
+
+            for (i, table) in jump_tables.enumerate() {
+                writeln!(io.stdout, "{i} = {table:?}")?;
             }
         }
 

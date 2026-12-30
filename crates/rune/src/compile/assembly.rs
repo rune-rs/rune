@@ -30,6 +30,11 @@ pub(crate) enum AssemblyInst {
         label: Label,
         out: Output,
     },
+    Select {
+        addr: Address,
+        labels: Vec<Label>,
+        value: Output,
+    },
     Raw {
         raw: inst::Kind,
     },
@@ -152,6 +157,26 @@ impl Assembly {
                 addr,
                 label: label.try_clone()?,
                 out,
+            },
+            span,
+        )?;
+
+        Ok(())
+    }
+
+    /// Add a select instruction with branch jump labels.
+    pub(crate) fn select(
+        &mut self,
+        addr: Address,
+        labels: Vec<Label>,
+        value: Output,
+        span: &dyn Spanned,
+    ) -> compile::Result<()> {
+        self.inner_push(
+            AssemblyInst::Select {
+                addr,
+                labels,
+                value,
             },
             span,
         )?;

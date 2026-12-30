@@ -57,6 +57,7 @@
 //! - `0x8008`: named constants
 //! - `0x8009`: global initializers
 //! - `0x800A`: global reverse lookup table
+//! - `0x800B`: jump tables
 //!
 //! # Endianness & Resource Accounting
 //!
@@ -96,7 +97,7 @@ const KEY_MAX_ITEMS: u16 = 0x8006;
 
 const SECTION_CRITICAL_MASK: u16 = 0x8000;
 const SECTION_ENTRY_LEN: usize = 18;
-const MAX_ENCODED_SECTIONS: usize = 16;
+const MAX_ENCODED_SECTIONS: usize = 17;
 
 const SECTION_DEBUG_INSTRUCTIONS: u16 = 0x0001;
 const SECTION_DEBUG_FUNCTIONS: u16 = 0x0002;
@@ -115,6 +116,7 @@ const SECTION_RTTI: u16 = 0x8007;
 const SECTION_CONSTANTS: u16 = 0x8008;
 const SECTION_GLOBALS: u16 = 0x8009;
 const SECTION_GLOBALS_REV: u16 = 0x800A;
+const SECTION_JUMP_TABLES: u16 = 0x800B;
 
 #[derive(Default)]
 struct SectionList {
@@ -159,6 +161,7 @@ struct SectionSlices<'a> {
     constants: Option<&'a [u8]>,
     globals: Option<&'a [u8]>,
     globals_rev: Option<&'a [u8]>,
+    jump_tables: Option<&'a [u8]>,
 }
 
 impl<'a> SectionSlices<'a> {
@@ -389,6 +392,9 @@ fn parse_sections<'a>(
             }
             SECTION_GLOBALS_REV => {
                 slices.globals_rev = Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
+            }
+            SECTION_JUMP_TABLES => {
+                slices.jump_tables = Some(bytes.get(offset..end).context(ErrorMessage::Truncated)?);
             }
             _ if section_type & SECTION_CRITICAL_MASK != 0 => {
                 return Err(ErrorMessage::UnknownCriticalSection(section_type).into());
@@ -668,6 +674,15 @@ impl Unit {
             )?;
         }
 
+        if !logic.jump_tables.is_empty() {
+            measure_section(
+                &mut measure,
+                &mut sections,
+                SECTION_JUMP_TABLES,
+                &logic.jump_tables,
+            )?;
+        }
+
         let marks = measure.high_water_marks();
         let body_len = measure.len();
         let header_len = header_byte_len(sections.len)?;
@@ -757,6 +772,7 @@ impl Unit {
                 SECTION_CONSTANTS => logic.constants.encode(&mut body_writer)?,
                 SECTION_GLOBALS => logic.globals.encode(&mut body_writer)?,
                 SECTION_GLOBALS_REV => logic.globals_rev.encode(&mut body_writer)?,
+                SECTION_JUMP_TABLES => logic.jump_tables.encode(&mut body_writer)?,
                 _ => {}
             }
         }
@@ -822,6 +838,10 @@ impl Unit {
 
         if let Some(raw) = slices.globals_rev {
             logic.globals_rev = decode_section(raw, header.endian, &body_limits, &mut budget)?;
+        }
+
+        if let Some(raw) = slices.jump_tables {
+            logic.jump_tables = decode_section(raw, header.endian, &body_limits, &mut budget)?;
         }
 
         let debug = if limits.debug && slices.has_debug() {

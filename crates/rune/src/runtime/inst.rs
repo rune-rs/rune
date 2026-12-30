@@ -353,19 +353,18 @@ pub(crate) enum Kind {
         /// Whether the produced value from the await should be kept or not.
         out: Output,
     },
-    /// Select over `len` futures stored at address `addr`.
+    /// Select over the futures stored at `addr` using branch targets from the
+    /// static jump table at slot `table`.
     ///
-    /// Once a branch has been matched, will store the branch that matched in
-    /// the branch register and perform a jump by the index of the branch that
-    /// matched.
-    ///
-    /// Will also store the output if the future into `value`. If no branch
-    /// matched, the empty value will be stored.
+    /// Once a branch completes, jumps to the corresponding byte offset in the
+    /// jump table and stores the future's output into `value`. If all futures
+    /// have already completed, stores the empty value into `value` and falls
+    /// through to the next instruction.
     Select {
         /// The base address of futures being waited on.
         addr: Address,
-        /// The number of futures to poll.
-        len: usize,
+        /// The jump table slot holding one branch byte offset per future.
+        table: usize,
         /// Where to store the value produced by the future that completed.
         value: Output,
     },
@@ -1810,7 +1809,7 @@ define_instructions! {
     14 => ObjectIndexGetAt { addr: Address, slot: usize, out: Output },
     15 => IndexSet { target: Address, index: Address, value: Address },
     16 => Await { addr: Address, out: Output },
-    17 => Select { addr: Address, len: usize, value: Output },
+    17 => Select { addr: Address, table: usize, value: Output },
     18 => LoadFn { hash: Hash, out: Output },
     19 => Store { value: InstValue, out: Output },
     20 => Copy { addr: Address, out: Output },

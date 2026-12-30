@@ -163,6 +163,15 @@ impl Unit {
             }
         }
 
+        for table in &logic.jump_tables {
+            for &jump in table.iter() {
+                ensure(
+                    jump < end && logic.storage.is_valid_offset(jump),
+                    ErrorMessage::InvalidJumpTarget,
+                )?;
+            }
+        }
+
         // Reuse a single bitmap across all RTTI entries so only its peak growth
         // is charged to the budget.
         let mut seen_fields = Vec::<bool>::new();
@@ -270,11 +279,6 @@ impl Unit {
                     out,
                     ..
                 }
-                | Kind::Select {
-                    addr,
-                    len: count,
-                    value: out,
-                }
                 | Kind::Vec {
                     addr, count, out, ..
                 }
@@ -291,6 +295,14 @@ impl Unit {
                 } => {
                     validate_range(addr, count, max_items)?;
                     validate_output(out, max_items)?;
+                }
+                Kind::Select { addr, table, value } => {
+                    let branches = logic
+                        .jump_tables
+                        .get(table)
+                        .context(ErrorMessage::JumpTableOutOfBounds)?;
+                    validate_range(addr, branches.len(), max_items)?;
+                    validate_output(value, max_items)?;
                 }
                 Kind::CallOffset {
                     offset,
