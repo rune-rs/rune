@@ -95,6 +95,78 @@ pub(crate) enum CallResult<T> {
     Unsupported(Value),
 }
 
+const FIELD_CACHE_LEN: usize = 64;
+const FIELD_CACHE_MASK: usize = FIELD_CACHE_LEN - 1;
+
+#[derive(Debug, Clone, Copy)]
+struct FieldCacheEntry {
+    rtti_ptr: usize,
+    slot: u32,
+    index: u32,
+}
+
+impl FieldCacheEntry {
+    const EMPTY: Self = Self {
+        rtti_ptr: 0,
+        slot: 0,
+        index: 0,
+    };
+}
+
+#[derive(Debug)]
+struct FieldCache {
+    entries: [FieldCacheEntry; FIELD_CACHE_LEN],
+}
+
+impl FieldCache {
+    const fn new() -> Self {
+        Self {
+            entries: [FieldCacheEntry::EMPTY; FIELD_CACHE_LEN],
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries = [FieldCacheEntry::EMPTY; FIELD_CACHE_LEN];
+    }
+
+    #[inline(always)]
+    fn slot_index(rtti_ptr: usize, slot: usize) -> usize {
+        ((rtti_ptr >> 6) ^ slot) & FIELD_CACHE_MASK
+    }
+
+    #[inline(always)]
+    fn get(&self, rtti_ptr: usize, slot: usize) -> Option<usize> {
+        if rtti_ptr == 0 {
+            return None;
+        }
+
+        let entry = &self.entries[Self::slot_index(rtti_ptr, slot)];
+
+        if entry.rtti_ptr == rtti_ptr && entry.slot as usize == slot {
+            Some(entry.index as usize)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, rtti_ptr: usize, slot: usize, index: usize) {
+        if rtti_ptr == 0 {
+            return;
+        }
+
+        let (Ok(slot_u32), Ok(index_u32)) = (u32::try_from(slot), u32::try_from(index)) else {
+            return;
+        };
+
+        self.entries[Self::slot_index(rtti_ptr, slot)] = FieldCacheEntry {
+            rtti_ptr,
+            slot: slot_u32,
+            index: index_u32,
+        };
+    }
+}
+
 /// A stack which references variables indirectly from a slab.
 #[derive(Debug)]
 pub struct Vm {
@@ -120,6 +192,8 @@ pub struct Vm {
     /// grows to hold what it is handed is grown once rather than for every
     /// value it takes apart - see [`Work::dismantle`].
     worklist: Worklist,
+    /// Direct-mapped cache of `(rtti_ptr, string_slot) -> field_index`.
+    field_cache: FieldCache,
 }
 
 impl Vm {
@@ -169,6 +243,7 @@ impl Vm {
             globals: Globals::empty(),
             random: VmRandom::new(),
             worklist: Worklist::new(),
+            field_cache: FieldCache::new(),
         }
     }
 
@@ -407,6 +482,7 @@ impl Vm {
     /// [`new`]: Vm::new
     #[inline]
     pub fn unit_mut(&mut self) -> &mut Arc<Unit> {
+        self.field_cache.clear();
         &mut self.unit
     }
 
@@ -433,6 +509,7 @@ impl Vm {
         self.ip = 0;
         self.stack.clear();
         self.call_frames.clear();
+        self.field_cache.clear();
     }
 
     /// Look up a function in the virtual machine by its name.
@@ -2008,7 +2085,13 @@ impl Vm {
         target: InstTarget,
         rhs: Address,
     ) -> Result<(), VmError> {
-        let fallback = match target_value(&mut self.stack, &self.unit, target, rhs)? {
+        let fallback = match target_value(
+            &mut self.stack,
+            &self.unit,
+            &mut self.field_cache,
+            target,
+            rhs,
+        )? {
             TargetValue::Same(value) => match value.as_mut() {
                 Repr::Inline(Inline::Float(value)) => {
                     *value = eval_arithmetic_f64(op, *value, *value);
@@ -2091,7 +2174,13 @@ impl Vm {
         target: InstTarget,
         rhs: Address,
     ) -> Result<(), VmError> {
-        let fallback = match target_value(&mut self.stack, &self.unit, target, rhs)? {
+        let fallback = match target_value(
+            &mut self.stack,
+            &self.unit,
+            &mut self.field_cache,
+            target,
+            rhs,
+        )? {
             TargetValue::Same(value) => match value.as_mut() {
                 Repr::Inline(Inline::Unsigned(value)) => {
                     *value = eval_bitwise_u64(op, *value, *value);
@@ -2154,7 +2243,13 @@ impl Vm {
         target: InstTarget,
         rhs: Address,
     ) -> Result<(), VmError> {
-        let fallback = match target_value(&mut self.stack, &self.unit, target, rhs)? {
+        let fallback = match target_value(
+            &mut self.stack,
+            &self.unit,
+            &mut self.field_cache,
+            target,
+            rhs,
+        )? {
             TargetValue::Same(value) => match value.as_mut() {
                 Repr::Inline(Inline::Unsigned(value)) => {
                     let shift = u32::try_from(*value).ok().ok_or_else(|| shift_error(op))?;
@@ -2524,6 +2619,45 @@ impl Vm {
         let target = self.stack.at(target);
         let value = self.stack.at(value);
 
+        if let Repr::Dynamic(data) = target.as_ref() {
+            let rtti = data.rtti();
+
+            if matches!(rtti.kind, RttiKind::Struct) {
+                let rtti_ptr = Arc::as_ptr(rtti) as usize;
+
+                if let Some(index) = self.field_cache.get(rtti_ptr, slot) {
+                    if let Some(mut v) = data.get_mut(index)? {
+                        self.worklist.replace(&mut v, value.clone());
+                        return Ok(());
+                    }
+                }
+
+                let Some(field) = self.unit.lookup_string(slot) else {
+                    return Err(VmError::new(VmErrorKind::MissingStaticString { slot }));
+                };
+
+                if let Some(&index) = rtti.fields.get(field.as_str()) {
+                    if self
+                        .unit
+                        .lookup_rtti(&rtti.hash)
+                        .is_some_and(|u| Arc::ptr_eq(u, rtti))
+                    {
+                        self.field_cache.insert(rtti_ptr, slot, index);
+                    }
+
+                    if let Some(mut v) = data.get_mut(index)? {
+                        self.worklist.replace(&mut v, value.clone());
+                        return Ok(());
+                    }
+                }
+
+                return Err(VmError::new(VmErrorKind::MissingField {
+                    target: data.type_info(),
+                    field: field.as_str().try_to_owned()?,
+                }));
+            }
+        }
+
         let Some(field) = self.unit.lookup_string(slot) else {
             return Err(VmError::new(VmErrorKind::MissingStaticString { slot }));
         };
@@ -2566,13 +2700,37 @@ impl Vm {
     ) -> Result<(), VmError> {
         let target = self.stack.at(addr);
 
-        let Some(index) = self.unit.lookup_string(slot) else {
-            return Err(VmError::new(VmErrorKind::MissingStaticString { slot }));
-        };
+        if let Repr::Dynamic(data) = target.as_ref() {
+            let rtti = data.rtti();
 
-        match target.as_ref() {
-            Repr::Dynamic(data) if matches!(data.rtti().kind, RttiKind::Struct) => {
-                let Some(value) = data.get_field_ref(index.as_str())? else {
+            if matches!(rtti.kind, RttiKind::Struct) {
+                let rtti_ptr = Arc::as_ptr(rtti) as usize;
+
+                if let Some(index) = self.field_cache.get(rtti_ptr, slot) {
+                    if let Some(value) = data.get_ref(index)? {
+                        let value = value.clone();
+                        self.store(out, value)?;
+                        return Ok(());
+                    }
+                }
+
+                let Some(field) = self.unit.lookup_string(slot) else {
+                    return Err(VmError::new(VmErrorKind::MissingStaticString { slot }));
+                };
+
+                let Some(&index) = rtti.fields.get(field.as_str()) else {
+                    return Err(VmError::new(VmErrorKind::ObjectIndexMissing { slot }));
+                };
+
+                if self
+                    .unit
+                    .lookup_rtti(&rtti.hash)
+                    .is_some_and(|u| Arc::ptr_eq(u, rtti))
+                {
+                    self.field_cache.insert(rtti_ptr, slot, index);
+                }
+
+                let Some(value) = data.get_ref(index)? else {
                     return Err(VmError::new(VmErrorKind::ObjectIndexMissing { slot }));
                 };
 
@@ -2580,6 +2738,13 @@ impl Vm {
                 self.store(out, value)?;
                 return Ok(());
             }
+        }
+
+        let Some(index) = self.unit.lookup_string(slot) else {
+            return Err(VmError::new(VmErrorKind::MissingStaticString { slot }));
+        };
+
+        match target.as_ref() {
             Repr::Any(value) if value.type_hash() == Object::HASH => {
                 let object = value.borrow_ref::<Object>()?;
 
@@ -3719,6 +3884,7 @@ impl TryClone for Vm {
             // What is waiting to be taken apart belongs to the machine which
             // was taking it apart, not to a copy of it.
             worklist: Worklist::new(),
+            field_cache: FieldCache::new(),
         })
     }
 }
@@ -3825,6 +3991,7 @@ enum TargetValue<'a> {
 fn target_value<'a>(
     stack: &'a mut Stack,
     unit: &Unit,
+    field_cache: &mut FieldCache,
     target: InstTarget,
     rhs: Address,
 ) -> Result<TargetValue<'a>, VmErrorKind> {
@@ -3849,12 +4016,47 @@ fn target_value<'a>(
         }
         InstTarget::Field(lhs, slot) => {
             let rhs = stack.at(rhs);
+            let lhs = stack.at(lhs);
+
+            if let Repr::Dynamic(data) = lhs.as_ref() {
+                let rtti = data.rtti();
+
+                if matches!(rtti.kind, RttiKind::Struct) {
+                    let rtti_ptr = Arc::as_ptr(rtti) as usize;
+
+                    if let Some(index) = field_cache.get(rtti_ptr, slot) {
+                        if let Some(value) = data.get_mut(index)? {
+                            return Ok(TargetValue::Pair(value, rhs));
+                        }
+                    }
+
+                    let Some(field) = unit.lookup_string(slot) else {
+                        return Err(VmErrorKind::MissingStaticString { slot });
+                    };
+
+                    if let Some(&index) = rtti.fields.get(field.as_str()) {
+                        if unit
+                            .lookup_rtti(&rtti.hash)
+                            .is_some_and(|u| Arc::ptr_eq(u, rtti))
+                        {
+                            field_cache.insert(rtti_ptr, slot, index);
+                        }
+
+                        if let Some(value) = data.get_mut(index)? {
+                            return Ok(TargetValue::Pair(value, rhs));
+                        }
+                    }
+
+                    return Err(VmErrorKind::MissingField {
+                        target: data.type_info(),
+                        field: field.as_str().try_to_owned()?,
+                    });
+                }
+            }
 
             let Some(field) = unit.lookup_string(slot) else {
                 return Err(VmErrorKind::MissingStaticString { slot });
             };
-
-            let lhs = stack.at(lhs);
 
             if let Some(value) = try_object_like_index_get_mut(lhs, field)? {
                 Ok(TargetValue::Pair(value, rhs))
