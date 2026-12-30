@@ -82,6 +82,7 @@ fn insert_header_entry(bytes: &[u8], key: u16, value: &[u8]) -> Result<Vec<u8>> 
     let header_end = 16 + header_len;
     let header = &bytes[16..header_end];
     let body = &bytes[header_end..];
+    let delta = 4 + value.len();
 
     let mut new_header = Vec::new();
     let mut cursor = 0usize;
@@ -100,7 +101,20 @@ fn insert_header_entry(bytes: &[u8], key: u16, value: &[u8]) -> Result<Vec<u8>> 
             inserted = true;
         }
 
-        new_header.try_extend_from_slice(&header[cursor..next])?;
+        if entry_key == 0x8002 {
+            new_header.try_extend_from_slice(&header[cursor..cursor + 4])?;
+            let index = &header[cursor + 4..next];
+
+            for entry in index.as_chunks::<18>().0 {
+                let offset = u64::from_le_bytes(entry[2..10].try_into().unwrap()) + delta as u64;
+                new_header.try_extend_from_slice(&entry[0..2])?;
+                new_header.try_extend_from_slice(&offset.to_le_bytes())?;
+                new_header.try_extend_from_slice(&entry[10..18])?;
+            }
+        } else {
+            new_header.try_extend_from_slice(&header[cursor..next])?;
+        }
+
         cursor = next;
     }
 
@@ -135,6 +149,88 @@ fn find_header_entry_offset(bytes: &[u8], target: u16) -> Option<usize> {
     }
 
     None
+}
+
+fn find_section_entry(bytes: &[u8], target: u16) -> Option<(usize, usize)> {
+    let header_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let index_start = find_header_entry_offset(bytes, 0x8002)?;
+    let index_len =
+        u16::from_le_bytes(bytes[index_start - 2..index_start].try_into().unwrap()) as usize;
+    let index = &bytes[index_start..index_start + index_len];
+    assert!(index_start + index_len <= 16 + header_len);
+
+    for entry in index.as_chunks::<18>().0 {
+        let section_type = u16::from_le_bytes(entry[0..2].try_into().unwrap());
+
+        if section_type == target {
+            let offset = u64::from_le_bytes(entry[2..10].try_into().unwrap()) as usize;
+            let len = u64::from_le_bytes(entry[10..18].try_into().unwrap()) as usize;
+            return Some((offset, len));
+        }
+    }
+
+    None
+}
+
+fn insert_section(bytes: &[u8], section_type: u16, payload: &[u8]) -> Result<Vec<u8>> {
+    let header_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let header_end = 16 + header_len;
+    let header = &bytes[16..header_end];
+    let body = &bytes[header_end..];
+    let delta = 18usize;
+    let new_offset = (bytes.len() + delta) as u64;
+
+    let mut new_header = Vec::new();
+    let mut cursor = 0usize;
+
+    while cursor < header.len() {
+        let entry_key = u16::from_le_bytes(header[cursor..cursor + 2].try_into().unwrap());
+        let entry_len =
+            u16::from_le_bytes(header[cursor + 2..cursor + 4].try_into().unwrap()) as usize;
+        let next = cursor + 4 + entry_len;
+
+        if entry_key == 0x8002 {
+            let index = &header[cursor + 4..next];
+            new_header.try_extend_from_slice(&entry_key.to_le_bytes())?;
+            new_header.try_extend_from_slice(&((index.len() + delta) as u16).to_le_bytes())?;
+
+            let mut inserted = false;
+
+            for entry in index.as_chunks::<18>().0 {
+                let ty = u16::from_le_bytes(entry[0..2].try_into().unwrap());
+
+                if !inserted && section_type < ty {
+                    new_header.try_extend_from_slice(&section_type.to_le_bytes())?;
+                    new_header.try_extend_from_slice(&new_offset.to_le_bytes())?;
+                    new_header.try_extend_from_slice(&(payload.len() as u64).to_le_bytes())?;
+                    inserted = true;
+                }
+
+                let offset = u64::from_le_bytes(entry[2..10].try_into().unwrap()) + delta as u64;
+                new_header.try_extend_from_slice(&entry[0..2])?;
+                new_header.try_extend_from_slice(&offset.to_le_bytes())?;
+                new_header.try_extend_from_slice(&entry[10..18])?;
+            }
+
+            if !inserted {
+                new_header.try_extend_from_slice(&section_type.to_le_bytes())?;
+                new_header.try_extend_from_slice(&new_offset.to_le_bytes())?;
+                new_header.try_extend_from_slice(&(payload.len() as u64).to_le_bytes())?;
+            }
+        } else {
+            new_header.try_extend_from_slice(&header[cursor..next])?;
+        }
+
+        cursor = next;
+    }
+
+    let mut out = Vec::new();
+    out.try_extend_from_slice(&bytes[..12])?;
+    out.try_extend_from_slice(&(new_header.len() as u32).to_le_bytes())?;
+    out.try_extend_from_slice(&new_header)?;
+    out.try_extend_from_slice(body)?;
+    out.try_extend_from_slice(payload)?;
+    Ok(out)
 }
 
 /// Without this a cached `.rnc` file differs each time it is written, and
@@ -356,6 +452,46 @@ fn unknown_optional_header_entries_are_skipped_and_critical_ones_rejected() -> R
     Ok(())
 }
 
+/// Without a header section index that distinguishes optional and critical
+/// section types, future versions could not add new sections that old loaders
+/// skip without reading.
+#[test]
+fn unknown_optional_sections_are_skipped_and_critical_ones_rejected() -> Result<()> {
+    let unit = compile()?;
+    let limits = UnitLimits::default();
+    let bytes = unit.encode(&limits)?;
+
+    // Unknown optional section (high bit clear) is skipped without reading.
+    let with_optional = insert_section(&bytes, 0x0042, b"future-optional-payload")?;
+    let decoded = Unit::decode(&with_optional, &limits)?;
+    assert_eq!(decoded.encode(&limits)?, bytes);
+
+    // Unknown critical section (high bit set) is rejected before body allocation.
+    let with_critical = insert_section(&bytes, 0x80ff, &[1, 2, 3, 4])?;
+    let error = alloc::limit::with(0, || Unit::decode(&with_critical, &limits))
+        .call()
+        .unwrap_err();
+    assert!(error.is_invalid(), "{error}");
+
+    // Duplicate section type is rejected before body allocation.
+    let with_duplicate = insert_section(&bytes, 0x8001, &[0])?;
+    let error = alloc::limit::with(0, || Unit::decode(&with_duplicate, &limits))
+        .call()
+        .unwrap_err();
+    assert!(error.is_invalid(), "{error}");
+
+    // Section offset pointing inside the header is rejected before allocation.
+    let mut bad_offset = bytes.try_clone()?;
+    let index_offset = find_header_entry_offset(&bad_offset, 0x8002).unwrap();
+    bad_offset[index_offset + 2..index_offset + 10].copy_from_slice(&0u64.to_le_bytes());
+    let error = alloc::limit::with(0, || Unit::decode(&bad_offset, &limits))
+        .call()
+        .unwrap_err();
+    assert!(error.is_invalid(), "{error}");
+
+    Ok(())
+}
+
 /// Without iterative encoding, decoding, and validation, deeply nested
 /// constants built with raised limits would overflow the native call stack.
 #[cfg(feature = "std")]
@@ -552,9 +688,9 @@ fn invalid_opcode_jump_and_table_index_are_rejected() -> Result<()> {
         let mut bytes = Unit::from_parts(logic, None)?.encode(&limits)?;
         Unit::decode(&bytes, &limits)?;
 
-        let header_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
-        // Skip preamble, TLV header, instruction count, and byte length.
-        let op_offset = 16 + header_len + 8;
+        let (inst_offset, _) = find_section_entry(&bytes, 0x8001).unwrap();
+        // Skip instruction count and byte length prefixes.
+        let op_offset = inst_offset + 8;
 
         match kind {
             Kind::Allocate { .. } => bytes[op_offset] = 255,
@@ -572,14 +708,33 @@ fn invalid_opcode_jump_and_table_index_are_rejected() -> Result<()> {
 #[test]
 fn oversized_and_forged_lengths_do_not_allocate() -> Result<()> {
     let limits = UnitLimits::default();
-    let mut bytes = Unit::default().encode(&limits)?;
-    let header_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
-    let body_offset = 16 + header_len;
 
-    bytes[body_offset..body_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    // Forged instruction count inside SECTION_INSTRUCTIONS.
+    let mut logic = Logic::default();
+    logic
+        .storage
+        .encode(Inst::new(Kind::ReturnUnit {}))
+        .unwrap();
+    let mut bytes = Unit::from_parts(logic, None)?.encode(&limits)?;
+    let (inst_offset, _) = find_section_entry(&bytes, 0x8001).unwrap();
+    bytes[inst_offset..inst_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
 
     let result = alloc::limit::with(0, || Unit::decode(&bytes, &limits)).call();
     assert!(result.unwrap_err().is_limit());
+
+    // Forged section length past EOF in KEY_SECTIONS.
+    let mut logic = Logic::default();
+    logic
+        .storage
+        .encode(Inst::new(Kind::ReturnUnit {}))
+        .unwrap();
+    let mut forged = Unit::from_parts(logic, None)?.encode(&limits)?;
+    let index_offset = find_header_entry_offset(&forged, 0x8002).unwrap();
+    let too_long = (forged.len() as u64) + 1;
+    forged[index_offset + 10..index_offset + 18].copy_from_slice(&too_long.to_le_bytes());
+
+    let result = alloc::limit::with(0, || Unit::decode(&forged, &limits)).call();
+    assert!(result.unwrap_err().is_truncated());
     Ok(())
 }
 
