@@ -52,6 +52,23 @@ fn test_literals() {
 }
 
 #[test]
+fn test_byte_literal_escapes() {
+    use ErrorKind::*;
+
+    let out: u8 = eval(r"b'\\'");
+    assert_eq!(out, b'\\');
+    let out: u8 = eval(r"b'\''");
+    assert_eq!(out, b'\'');
+    let out: Vec<u8> = eval(r"[b'\\', b'a', b'\'']");
+    assert_eq!(out, [b'\\', b'a', b'\'']);
+
+    assert_errors! {
+        "b''",
+        span!(0, 3), BadByteLiteral
+    };
+}
+
+#[test]
 fn test_string_literals() {
     let out: String = rune!(
         "
