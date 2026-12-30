@@ -108,6 +108,12 @@ pub fn acquire() -> BudgetGuard {
     BudgetGuard(self::no_std::rune_budget_replace(usize::MAX))
 }
 
+/// Return `true` if a non-unlimited budget is currently in effect.
+#[inline(always)]
+pub(crate) fn is_active() -> bool {
+    self::no_std::rune_budget_get() != usize::MAX
+}
+
 /// Take a single permit from the ambient budget, if one is set.
 ///
 /// Returns `false` if the budget has been exhausted.
