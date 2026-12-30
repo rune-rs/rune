@@ -854,3 +854,49 @@ fn a_block_expression_ends_the_statement_it_is_written_as() {
 
     assert_eq!(value, 7);
 }
+
+/// `&&` and `||` can be used for their effects, when nothing uses the result.
+#[test]
+fn conditional_with_ignored_result() {
+    // As a statement.
+    let value: i64 = rune! {
+        let n = 0;
+        n == 0 && { n += 1; true };
+        n == 0 && { n += 10; true };
+        n == 1 || { n += 100; true };
+        n == 0 || { n += 1000; true };
+        n
+    };
+
+    assert_eq!(value, 1001);
+
+    // As the value of an ignored binding.
+    let value: i64 = rune! {
+        let n = 0;
+        let _ = n == 0 && { n += 1; true };
+        let _ = n == 1 || { n += 10; true };
+        let _ = (n == 0 && true) || { n += 100; true };
+        n
+    };
+
+    assert_eq!(value, 101);
+
+    // The left-hand side diverges.
+    let value: i64 = rune! {
+        let f = || { let n = 7; let _ = { return n; } && true; 1 };
+        f()
+    };
+
+    assert_eq!(value, 7);
+
+    // A variable as an operand keeps its value.
+    let value: (bool, bool) = rune! {
+        let a = true;
+        let b = false;
+        a && b;
+        b || a;
+        (a, b)
+    };
+
+    assert_eq!(value, (true, false));
+}
