@@ -17,13 +17,14 @@ use self::ops::*;
 use super::{
     budget, hint_capacity, inst, Address, AnySequence, Args, Awaited, BorrowMut, Bytes, Call,
     ControlFlow, DynArgs, DynGuardedArgs, Format, FormatSpec, Formatter, FromValue, Function,
-    Future, Generator, GeneratorState, Globals, GuardedArgs, Inline, InstArithmeticOp,
-    InstBitwiseOp, InstOp, InstRange, InstShiftOp, InstTarget, InstValue, IntoOutput, Object,
-    Output, OwnedTuple, Pair, Panic, Protocol, ProtocolCaller, Range, RangeFrom, RangeFull,
-    RangeInclusive, RangeTo, RangeToInclusive, Repr, RttiKind, RuntimeContext, Select,
-    SelectFuture, Stack, StoreError, Stream, Type, TypeHash, TypeInfo, TypeOf, Unit,
-    UnitConstContext, UnitFn, Value, Vec, VmDiagnostics, VmDiagnosticsObj, VmError, VmErrorKind,
-    VmExecution, VmHalt, VmIntegerRepr, VmOutcome, VmRandom, VmSendExecution, Worklist,
+    FunctionHandler, Future, Generator, GeneratorState, Globals, GuardedArgs, Inline,
+    InstArithmeticOp, InstBitwiseOp, InstOp, InstRange, InstShiftOp, InstTarget, InstValue,
+    IntoOutput, Object, Output, OwnedTuple, Pair, Panic, Protocol, ProtocolCaller, Range,
+    RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive, Repr, RttiKind,
+    RuntimeContext, Select, SelectFuture, Stack, StoreError, Stream, Type, TypeHash, TypeInfo,
+    TypeOf, Unit, UnitConstContext, UnitFn, Value, Vec, VmDiagnostics, VmDiagnosticsObj, VmError,
+    VmErrorKind, VmExecution, VmHalt, VmIntegerRepr, VmOutcome, VmRandom, VmSendExecution,
+    Worklist,
 };
 
 /// Helper to take a value, replacing the old one with empty.
@@ -167,6 +168,70 @@ impl FieldCache {
     }
 }
 
+const ASSOC_CACHE_LEN: usize = 64;
+const ASSOC_CACHE_MASK: usize = ASSOC_CACHE_LEN - 1;
+
+struct AssocCacheEntry {
+    type_hash: Hash,
+    fn_hash: Hash,
+    handler: Option<FunctionHandler>,
+}
+
+impl AssocCacheEntry {
+    const EMPTY: Self = Self {
+        type_hash: Hash::EMPTY,
+        fn_hash: Hash::EMPTY,
+        handler: None,
+    };
+}
+
+struct AssocFnCache {
+    entries: [AssocCacheEntry; ASSOC_CACHE_LEN],
+}
+
+impl core::fmt::Debug for AssocFnCache {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("AssocFnCache").finish_non_exhaustive()
+    }
+}
+
+impl AssocFnCache {
+    const fn new() -> Self {
+        Self {
+            entries: [const { AssocCacheEntry::EMPTY }; ASSOC_CACHE_LEN],
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries = [const { AssocCacheEntry::EMPTY }; ASSOC_CACHE_LEN];
+    }
+
+    #[inline(always)]
+    fn slot_index(type_hash: Hash, fn_hash: Hash) -> usize {
+        ((type_hash.into_inner() ^ fn_hash.into_inner()) as usize) & ASSOC_CACHE_MASK
+    }
+
+    #[inline(always)]
+    fn get(&self, type_hash: Hash, fn_hash: Hash) -> Option<&FunctionHandler> {
+        let entry = &self.entries[Self::slot_index(type_hash, fn_hash)];
+
+        if entry.type_hash == type_hash && entry.fn_hash == fn_hash {
+            entry.handler.as_ref()
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, type_hash: Hash, fn_hash: Hash, handler: FunctionHandler) {
+        self.entries[Self::slot_index(type_hash, fn_hash)] = AssocCacheEntry {
+            type_hash,
+            fn_hash,
+            handler: Some(handler),
+        };
+    }
+}
+
 /// A stack which references variables indirectly from a slab.
 #[derive(Debug)]
 pub struct Vm {
@@ -178,6 +243,8 @@ pub struct Vm {
     ip: usize,
     /// The length of the last instruction pointer.
     last_ip_len: u8,
+    /// Whether the active `Vm::run` call has diagnostics attached.
+    has_diagnostics: bool,
     /// The current stack.
     stack: Stack,
     /// Frames relative to the stack.
@@ -194,6 +261,8 @@ pub struct Vm {
     worklist: Worklist,
     /// Direct-mapped cache of `(rtti_ptr, string_slot) -> field_index`.
     field_cache: FieldCache,
+    /// Direct-mapped cache of `(type_hash, method_hash) -> FunctionHandler`.
+    assoc_cache: AssocFnCache,
 }
 
 impl Vm {
@@ -238,12 +307,14 @@ impl Vm {
             unit,
             ip: 0,
             last_ip_len: 0,
+            has_diagnostics: false,
             stack,
             call_frames: alloc::Vec::new(),
             globals: Globals::empty(),
             random: VmRandom::new(),
             worklist: Worklist::new(),
             field_cache: FieldCache::new(),
+            assoc_cache: AssocFnCache::new(),
         }
     }
 
@@ -460,6 +531,7 @@ impl Vm {
     /// [`new`]: Vm::new
     #[inline]
     pub fn context_mut(&mut self) -> &mut Arc<RuntimeContext> {
+        self.assoc_cache.clear();
         &mut self.context
     }
 
@@ -483,6 +555,7 @@ impl Vm {
     #[inline]
     pub fn unit_mut(&mut self) -> &mut Arc<Unit> {
         self.field_cache.clear();
+        self.assoc_cache.clear();
         &mut self.unit
     }
 
@@ -510,6 +583,7 @@ impl Vm {
         self.stack.clear();
         self.call_frames.clear();
         self.field_cache.clear();
+        self.assoc_cache.clear();
     }
 
     /// Look up a function in the virtual machine by its name.
@@ -846,7 +920,18 @@ impl Vm {
         self.call_hash_with(Isolated::None, hash, target, args, count, out)
     }
 
+    #[inline(always)]
     fn called_function_hook(&self, hash: Hash) -> Result<(), VmError> {
+        if !self.has_diagnostics {
+            return Ok(());
+        }
+
+        self.called_function_hook_slow(hash)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn called_function_hook_slow(&self, hash: Hash) -> Result<(), VmError> {
         runtime::env::exclusive(|context, _, _, diagnostics| {
             if let Some(diagnostics) = diagnostics {
                 diagnostics.function_used(context, hash, self.ip())?;
@@ -3398,17 +3483,26 @@ impl Vm {
     #[cfg_attr(feature = "bench", inline(never))]
     fn op_call_associated(
         &mut self,
-        hash: Hash,
+        fn_hash: Hash,
         addr: Address,
         args: usize,
         out: Output,
     ) -> Result<(), VmError> {
         let instance = self.stack.at(addr);
         let type_hash = instance.type_hash();
-        let hash = Hash::associated_function(type_hash, hash);
+
+        if !self.has_diagnostics {
+            if let Some(handler) = self.assoc_cache.get(type_hash, fn_hash) {
+                handler.call(&mut self.stack, addr, args, out)?;
+                return Ok(());
+            }
+        }
+
+        let hash = Hash::associated_function(type_hash, fn_hash);
 
         if let Some(handler) = self.context.function(&hash) {
             self.called_function_hook(hash)?;
+            self.assoc_cache.insert(type_hash, fn_hash, handler.clone());
             handler.call(&mut self.stack, addr, args, out)?;
             return Ok(());
         }
@@ -3646,6 +3740,9 @@ impl Vm {
             None => None,
         };
 
+        let prev_has_diagnostics = self.has_diagnostics;
+        self.has_diagnostics = diagnostics.is_some();
+
         // NB: kept outside of the machine, since the environment refers to it
         // while the machine is being mutated.
         let random = self.random.share()?;
@@ -3660,6 +3757,13 @@ impl Vm {
             diagnostics,
         );
 
+        let result = self.run_loop();
+        self.has_diagnostics = prev_has_diagnostics;
+        result
+    }
+
+    #[inline(always)]
+    fn run_loop(&mut self) -> Result<VmHalt, VmError> {
         loop {
             if !budget::take() {
                 return Ok(VmHalt::Limited);
@@ -3990,6 +4094,7 @@ impl TryClone for Vm {
             unit: self.unit.clone(),
             ip: self.ip,
             last_ip_len: self.last_ip_len,
+            has_diagnostics: false,
             stack: self.stack.try_clone()?,
             call_frames: self.call_frames.try_clone()?,
             globals: self.globals.clone(),
@@ -4000,6 +4105,7 @@ impl TryClone for Vm {
             // was taking it apart, not to a copy of it.
             worklist: Worklist::new(),
             field_cache: FieldCache::new(),
+            assoc_cache: AssocFnCache::new(),
         })
     }
 }
