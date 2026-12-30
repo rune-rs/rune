@@ -494,6 +494,35 @@ impl Stack {
         Ok(())
     }
 
+    /// Write an [`Inline`] value directly into `out`, skipping drop glue when
+    /// the destination slot is already inline.
+    #[inline(always)]
+    pub(crate) fn store_inline(
+        &mut self,
+        out: Output,
+        inline: super::Inline,
+        work: &mut Worklist,
+    ) -> Result<(), StackError> {
+        if let Some(addr) = out.as_addr() {
+            let slot = self.at_mut(addr)?;
+
+            if slot.is_inline() {
+                // SAFETY: `slot` is inline and has no drop glue.
+                unsafe { core::ptr::write(slot, Value::from(inline)) };
+            } else {
+                work.dismantle(replace(slot, Value::from(inline)));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Mutable slice of the active stack frame (`self.stack[self.top..]`).
+    #[inline(always)]
+    pub(crate) fn frame_mut(&mut self) -> &mut [Value] {
+        self.stack.get_mut(self.top..).unwrap_or(&mut [])
+    }
+
     /// The current top address of the stack.
     #[inline]
     pub(crate) const fn addr(&self) -> Address {

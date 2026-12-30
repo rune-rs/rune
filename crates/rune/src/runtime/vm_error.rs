@@ -39,7 +39,7 @@ pub struct VmError {
 }
 
 impl VmError {
-    #[inline]
+    #[cold]
     pub(crate) fn new<E>(error: E) -> Self
     where
         VmErrorKind: From<E>,

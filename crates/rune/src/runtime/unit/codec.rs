@@ -275,12 +275,6 @@ impl<'a> ByteReader<'a> {
     pub(crate) const fn remaining(&self) -> usize {
         self.bytes.len()
     }
-
-    #[inline(always)]
-    pub(crate) fn read_opcode(&mut self) -> Result<OpCode, UnitFormatError> {
-        let byte = u8::decode_fixed(self)?;
-        OpCode::from_u8(byte).context(ErrorMessage::InvalidOpcode(byte))
-    }
 }
 
 impl<'a> ReadBytes<'a> for ByteReader<'a> {

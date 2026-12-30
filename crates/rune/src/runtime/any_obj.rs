@@ -391,6 +391,35 @@ impl AnyObj {
         }
     }
 
+    /// Run `f` with a shared reference to `T` without incrementing or
+    /// decrementing the access counter when shared access is permitted.
+    ///
+    /// Returns `Ok(None)` if the object is not of type `T`.
+    #[inline(always)]
+    pub(crate) fn with_ref<T, R>(&self, f: impl FnOnce(&T) -> R) -> Result<Option<R>, AccessError>
+    where
+        T: Any,
+    {
+        let vtable = vtable(self);
+
+        if !vtable.is::<T>() {
+            return Ok(None);
+        }
+
+        // SAFETY: `vtable.is::<T>()` checked above; `AnyObj` is single-threaded
+        // and `f` does not re-enter user code while holding `&T`.
+        unsafe {
+            let shared = self.shared.as_ref();
+
+            if !shared.access.is_shared() {
+                shared.access.try_shared()?;
+            }
+
+            let data = vtable.as_ptr::<T>(self.shared).as_ref();
+            Ok(Some(f(data)))
+        }
+    }
+
     /// Try to borrow a reference to the interior value while checking for
     /// shared access.
     ///

@@ -996,6 +996,42 @@ pub(crate) enum Kind {
         /// Output register for the yielded element.
         out: Output,
     },
+    /// Add two values and store the result in `out`.
+    Add {
+        /// The left-hand side operand.
+        a: Address,
+        /// The right-hand side operand.
+        b: Address,
+        /// Where to store the output.
+        out: Output,
+    },
+    /// Subtract two values and store the result in `out`.
+    Sub {
+        /// The left-hand side operand.
+        a: Address,
+        /// The right-hand side operand.
+        b: Address,
+        /// Where to store the output.
+        out: Output,
+    },
+    /// Multiply two values and store the result in `out`.
+    Mul {
+        /// The left-hand side operand.
+        a: Address,
+        /// The right-hand side operand.
+        b: Address,
+        /// Where to store the output.
+        out: Output,
+    },
+    /// Divide two values and store the result in `out`.
+    Div {
+        /// The left-hand side operand.
+        a: Address,
+        /// The right-hand side operand.
+        b: Address,
+        /// Where to store the output.
+        out: Output,
+    },
     /// Cause the VM to panic and error out without a reason.
     ///
     /// This should only be used during testing or extreme scenarios that are
@@ -1874,4 +1910,8 @@ define_instructions! {
     65 => IterNext { addr: Address, jump: usize, out: Output },
     66 => Panic { reason: PanicReason },
     67 => IterRangeNext { cur: Address, end: Address, jump: usize, out: Output },
+    68 => Add { a: Address, b: Address, out: Output },
+    69 => Sub { a: Address, b: Address, out: Output },
+    70 => Mul { a: Address, b: Address, out: Output },
+    71 => Div { a: Address, b: Address, out: Output },
 }

@@ -576,6 +576,26 @@ mod tests {
                 jump: u32::MAX as usize,
                 out: Output::keep(9),
             },
+            Kind::Add {
+                a: Address::new(7),
+                b: Address::new(8),
+                out: Output::keep(9),
+            },
+            Kind::Sub {
+                a: Address::new(7),
+                b: Address::new(8),
+                out: Output::keep(9),
+            },
+            Kind::Mul {
+                a: Address::new(7),
+                b: Address::new(8),
+                out: Output::keep(9),
+            },
+            Kind::Div {
+                a: Address::new(7),
+                b: Address::new(8),
+                out: Output::keep(9),
+            },
             Kind::Panic {
                 reason: PanicReason::UnmatchedPattern,
             },

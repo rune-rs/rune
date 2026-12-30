@@ -9,8 +9,8 @@ use crate::alloc::alloc::{Allocator, Global};
 use crate::alloc::fmt::TryWrite;
 use crate::hash::Hash;
 use crate::runtime::{
-    Access, AccessError, BorrowMut, BorrowRef, Formatter, ProtocolCaller, Rtti, RttiKind, Snapshot,
-    TypeInfo, Value, VmError,
+    Access, AccessError, BorrowMut, BorrowRef, Formatter, Inline, InstArithmeticOp, ProtocolCaller,
+    Repr, Rtti, RttiKind, Snapshot, TypeInfo, Value, VmError, VmErrorKind, Worklist,
 };
 use crate::sync::Arc;
 
@@ -413,6 +413,155 @@ impl<T> AnySequence<Arc<Rtti>, T> {
             let guard = shared.access.exclusive()?;
             let data = AnySequenceData::as_data_ptr(self.shared).add(index);
             Ok(Some(BorrowMut::new(data, guard.into_raw())))
+        }
+    }
+}
+
+impl<T> AnySequence<T, Value> {
+    /// Clone the value at `index` without creating a borrow guard when shared
+    /// access is permitted.
+    #[inline(always)]
+    pub(crate) fn get_clone(&self, index: usize) -> Result<Option<Value>, AccessError> {
+        // SAFETY: We know the layout is valid since it is reference counted.
+        // `AnySequence` is single-threaded and no user code runs while holding
+        // the temporary reference.
+        unsafe {
+            let shared = self.shared.as_ref();
+
+            if index >= shared.len {
+                return Ok(None);
+            }
+
+            if !shared.access.is_shared() {
+                shared.access.try_shared()?;
+            }
+
+            let val = AnySequenceData::as_data_ptr(self.shared)
+                .add(index)
+                .as_ref();
+
+            if let Repr::Inline(inline) = val.as_ref() {
+                return Ok(Some(Value::from(*inline)));
+            }
+
+            Ok(Some(val.clone()))
+        }
+    }
+
+    /// Replace the value at `index` without creating a borrow guard when
+    /// exclusive access is permitted.
+    #[inline(always)]
+    pub(crate) fn set_at(
+        &self,
+        index: usize,
+        value: Value,
+        worklist: &mut Worklist,
+    ) -> Result<bool, AccessError> {
+        // SAFETY: We know the layout is valid since it is reference counted.
+        // `AnySequence` is single-threaded and no user code runs while holding
+        // the temporary mutable reference.
+        unsafe {
+            let shared = self.shared.as_ref();
+
+            if index >= shared.len {
+                return Ok(false);
+            }
+
+            if !shared.access.is_exclusive() {
+                shared.access.try_exclusive()?;
+            }
+
+            let slot = AnySequenceData::as_data_ptr(self.shared)
+                .add(index)
+                .as_mut();
+            worklist.replace(slot, value);
+            Ok(true)
+        }
+    }
+
+    /// Apply an inline arithmetic assignment directly to the slot at `index`
+    /// without creating a borrow guard or closure when exclusive access is
+    /// permitted.
+    #[inline(always)]
+    pub(crate) fn try_assign_arithmetic_at(
+        &self,
+        index: usize,
+        op: InstArithmeticOp,
+        rhs: Inline,
+    ) -> Result<bool, VmErrorKind> {
+        // SAFETY: We know the layout is valid since it is reference counted.
+        // `AnySequence` is single-threaded and only inline discriminants are
+        // mutated in place without re-entering user code.
+        unsafe {
+            let shared = self.shared.as_ref();
+
+            if index >= shared.len {
+                return Ok(false);
+            }
+
+            if !shared.access.is_exclusive() {
+                shared.access.try_exclusive()?;
+            }
+
+            let slot = AnySequenceData::as_data_ptr(self.shared)
+                .add(index)
+                .as_mut();
+
+            let Repr::Inline(lhs) = slot.as_mut() else {
+                return Ok(false);
+            };
+
+            match (lhs, rhs) {
+                (Inline::Float(lhs), Inline::Float(rhs)) => {
+                    match op {
+                        InstArithmeticOp::Add => *lhs += rhs,
+                        InstArithmeticOp::Sub => *lhs -= rhs,
+                        InstArithmeticOp::Mul => *lhs *= rhs,
+                        InstArithmeticOp::Div => *lhs /= rhs,
+                        InstArithmeticOp::Rem => *lhs %= rhs,
+                    }
+                    Ok(true)
+                }
+                (Inline::Signed(lhs), Inline::Signed(rhs)) => {
+                    let out = match op {
+                        InstArithmeticOp::Add => lhs.checked_add(rhs).ok_or(VmErrorKind::Overflow),
+                        InstArithmeticOp::Sub => lhs.checked_sub(rhs).ok_or(VmErrorKind::Underflow),
+                        InstArithmeticOp::Mul => lhs.checked_mul(rhs).ok_or(VmErrorKind::Overflow),
+                        InstArithmeticOp::Div => lhs.checked_div(rhs).ok_or(if rhs == 0 {
+                            VmErrorKind::DivideByZero
+                        } else {
+                            VmErrorKind::Overflow
+                        }),
+                        InstArithmeticOp::Rem => lhs.checked_rem(rhs).ok_or(if rhs == 0 {
+                            VmErrorKind::DivideByZero
+                        } else {
+                            VmErrorKind::Overflow
+                        }),
+                    }?;
+                    *lhs = out;
+                    Ok(true)
+                }
+                (Inline::Unsigned(lhs), Inline::Unsigned(rhs)) => {
+                    let out = match op {
+                        InstArithmeticOp::Add => lhs.checked_add(rhs).ok_or(VmErrorKind::Overflow),
+                        InstArithmeticOp::Sub => lhs.checked_sub(rhs).ok_or(VmErrorKind::Underflow),
+                        InstArithmeticOp::Mul => lhs.checked_mul(rhs).ok_or(VmErrorKind::Overflow),
+                        InstArithmeticOp::Div => lhs.checked_div(rhs).ok_or(if rhs == 0 {
+                            VmErrorKind::DivideByZero
+                        } else {
+                            VmErrorKind::Overflow
+                        }),
+                        InstArithmeticOp::Rem => lhs.checked_rem(rhs).ok_or(if rhs == 0 {
+                            VmErrorKind::DivideByZero
+                        } else {
+                            VmErrorKind::Overflow
+                        }),
+                    }?;
+                    *lhs = out;
+                    Ok(true)
+                }
+                _ => Ok(false),
+            }
         }
     }
 }

@@ -11,6 +11,7 @@ use crate::runtime;
 use crate::sync::Arc;
 use crate::ItemBuf;
 
+mod fast;
 mod ops;
 use self::ops::*;
 
@@ -241,8 +242,6 @@ pub struct Vm {
     unit: Arc<Unit>,
     /// The current instruction pointer.
     ip: usize,
-    /// The length of the last instruction pointer.
-    last_ip_len: u8,
     /// Whether the active `Vm::run` call has diagnostics attached.
     has_diagnostics: bool,
     /// The current stack.
@@ -306,7 +305,6 @@ impl Vm {
             context,
             unit,
             ip: 0,
-            last_ip_len: 0,
             has_diagnostics: false,
             stack,
             call_frames: alloc::Vec::new(),
@@ -326,6 +324,11 @@ impl Vm {
         O: IntoOutput,
     {
         self.stack.store_with(out, o, &mut self.worklist)
+    }
+
+    #[inline(always)]
+    fn store_inline(&mut self, out: Output, inline: Inline) -> Result<(), super::StackError> {
+        self.stack.store_inline(out, inline, &mut self.worklist)
     }
 
     /// How much the machine's worklist has grown, which it keeps rather than
@@ -574,7 +577,7 @@ impl Vm {
     /// Access the last instruction that was executed.
     #[inline]
     pub fn last_ip(&self) -> usize {
-        self.ip.wrapping_sub(self.last_ip_len as usize)
+        self.unit.instruction_before(self.ip).unwrap_or(self.ip)
     }
 
     /// Reset this virtual machine, freeing all memory used.
@@ -1669,11 +1672,25 @@ impl Vm {
             return Err(VmError::new(VmErrorKind::MissingDropSet { set }));
         };
 
+        let frame = self.stack.frame_mut();
+        let mut oob = None;
+
         for &addr in addresses {
-            // Taking the value apart over the worklist the machine keeps
-            // rather than leaving it to its destructor, which would grow one of
-            // its own for it.
-            self.worklist.take(self.stack.at_mut(addr)?);
+            let Some(slot) = frame.get_mut(addr.offset()) else {
+                oob = Some(addr);
+                break;
+            };
+
+            if !slot.is_inline() {
+                // Taking the value apart over the worklist the machine keeps
+                // rather than leaving it to its destructor, which would grow
+                // one of its own for it.
+                self.worklist.dismantle(Value::take(slot));
+            }
+        }
+
+        if let Some(addr) = oob {
+            self.stack.at_mut(addr)?;
         }
 
         Ok(())
@@ -2170,6 +2187,97 @@ impl Vm {
         target: InstTarget,
         rhs: Address,
     ) -> Result<(), VmError> {
+        match target {
+            InstTarget::Address(addr) => match self.stack.pair(addr, rhs)? {
+                Pair::Pair(lhs, rhs) => match (lhs.as_mut(), rhs.as_ref()) {
+                    (Repr::Inline(Inline::Float(lhs)), Repr::Inline(Inline::Float(rhs))) => {
+                        if matches!(op, InstArithmeticOp::Add) {
+                            *lhs += *rhs;
+                        } else if matches!(op, InstArithmeticOp::Sub) {
+                            *lhs -= *rhs;
+                        } else {
+                            *lhs = eval_arithmetic_f64(op, *lhs, *rhs);
+                        }
+                        return Ok(());
+                    }
+                    (Repr::Inline(Inline::Signed(lhs)), Repr::Inline(Inline::Signed(rhs))) => {
+                        let out = if matches!(op, InstArithmeticOp::Add) {
+                            lhs.checked_add(*rhs)
+                        } else if matches!(op, InstArithmeticOp::Sub) {
+                            lhs.checked_sub(*rhs)
+                        } else {
+                            eval_arithmetic_i64(op, *lhs, *rhs)
+                        }
+                        .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
+                        *lhs = out;
+                        return Ok(());
+                    }
+                    (Repr::Inline(Inline::Unsigned(lhs)), Repr::Inline(Inline::Unsigned(rhs))) => {
+                        let out = if matches!(op, InstArithmeticOp::Add) {
+                            lhs.checked_add(*rhs)
+                        } else if matches!(op, InstArithmeticOp::Sub) {
+                            lhs.checked_sub(*rhs)
+                        } else {
+                            eval_arithmetic_u64(op, *lhs, *rhs)
+                        }
+                        .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
+                        *lhs = out;
+                        return Ok(());
+                    }
+                    _ => {}
+                },
+                Pair::Same(value) => match value.as_mut() {
+                    Repr::Inline(Inline::Float(value)) => {
+                        *value = eval_arithmetic_f64(op, *value, *value);
+                        return Ok(());
+                    }
+                    Repr::Inline(Inline::Signed(value)) => {
+                        let out = eval_arithmetic_i64(op, *value, *value)
+                            .ok_or_else(|| arithmetic_error(op, i128::from(*value)))?;
+                        *value = out;
+                        return Ok(());
+                    }
+                    Repr::Inline(Inline::Unsigned(value)) => {
+                        let out = eval_arithmetic_u64(op, *value, *value)
+                            .ok_or_else(|| arithmetic_error(op, i128::from(*value)))?;
+                        *value = out;
+                        return Ok(());
+                    }
+                    _ => {}
+                },
+            },
+            InstTarget::Field(lhs_addr, slot) => {
+                if let (Repr::Dynamic(data), Repr::Inline(rhs_inline)) = (
+                    self.stack.at(lhs_addr).as_ref(),
+                    self.stack.at(rhs).as_ref(),
+                ) {
+                    let rtti = data.rtti();
+
+                    if matches!(rtti.kind, RttiKind::Struct) {
+                        let rtti_ptr = Arc::as_ptr(rtti) as usize;
+
+                        if let Some(index) = self.field_cache.get(rtti_ptr, slot) {
+                            if data.try_assign_arithmetic_at(index, op, *rhs_inline)? {
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
+            InstTarget::TupleField(..) => {}
+        }
+
+        self.op_assign_arithmetic_slow(op, target, rhs)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn op_assign_arithmetic_slow(
+        &mut self,
+        op: InstArithmeticOp,
+        target: InstTarget,
+        rhs: Address,
+    ) -> Result<(), VmError> {
         let fallback = match target_value(
             &mut self.stack,
             &self.unit,
@@ -2206,18 +2314,36 @@ impl Vm {
             },
             TargetValue::Pair(mut lhs, rhs) => match (lhs.as_mut(), rhs.as_ref()) {
                 (Repr::Inline(Inline::Float(lhs)), Repr::Inline(Inline::Float(rhs))) => {
-                    *lhs = eval_arithmetic_f64(op, *lhs, *rhs);
+                    if matches!(op, InstArithmeticOp::Add) {
+                        *lhs += *rhs;
+                    } else if matches!(op, InstArithmeticOp::Sub) {
+                        *lhs -= *rhs;
+                    } else {
+                        *lhs = eval_arithmetic_f64(op, *lhs, *rhs);
+                    }
                     return Ok(());
                 }
                 (Repr::Inline(Inline::Signed(lhs)), Repr::Inline(Inline::Signed(rhs))) => {
-                    let out = eval_arithmetic_i64(op, *lhs, *rhs)
-                        .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
+                    let out = if matches!(op, InstArithmeticOp::Add) {
+                        lhs.checked_add(*rhs)
+                    } else if matches!(op, InstArithmeticOp::Sub) {
+                        lhs.checked_sub(*rhs)
+                    } else {
+                        eval_arithmetic_i64(op, *lhs, *rhs)
+                    }
+                    .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
                     *lhs = out;
                     return Ok(());
                 }
                 (Repr::Inline(Inline::Unsigned(lhs)), Repr::Inline(Inline::Unsigned(rhs))) => {
-                    let out = eval_arithmetic_u64(op, *lhs, *rhs)
-                        .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
+                    let out = if matches!(op, InstArithmeticOp::Add) {
+                        lhs.checked_add(*rhs)
+                    } else if matches!(op, InstArithmeticOp::Sub) {
+                        lhs.checked_sub(*rhs)
+                    } else {
+                        eval_arithmetic_u64(op, *lhs, *rhs)
+                    }
+                    .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
                     *lhs = out;
                     return Ok(());
                 }
@@ -2564,6 +2690,22 @@ impl Vm {
             let index = self.stack.at(index);
             let target = self.stack.at(target);
 
+            if let (Repr::Any(any), Repr::Inline(inline)) = (target.as_ref(), index.as_ref()) {
+                let idx = match inline {
+                    Inline::Signed(i) if *i >= 0 => usize::try_from(*i).ok(),
+                    Inline::Unsigned(i) => usize::try_from(*i).ok(),
+                    _ => None,
+                };
+
+                if let Some(idx) = idx {
+                    if let Ok(Some(Some(value))) =
+                        any.with_ref::<runtime::Vec, _>(|vec| vec.get(idx).cloned())
+                    {
+                        break 'store value;
+                    }
+                }
+            }
+
             match index.as_ref() {
                 Repr::Inline(inline) => {
                     let index = inline.as_integer::<usize>()?;
@@ -2711,8 +2853,13 @@ impl Vm {
                 let rtti_ptr = Arc::as_ptr(rtti) as usize;
 
                 if let Some(index) = self.field_cache.get(rtti_ptr, slot) {
-                    if let Some(mut v) = data.get_mut(index)? {
-                        self.worklist.replace(&mut v, value.clone());
+                    let v = if let Repr::Inline(inline) = value.as_ref() {
+                        Value::from(*inline)
+                    } else {
+                        value.clone()
+                    };
+
+                    if data.set_at(index, v, &mut self.worklist)? {
                         return Ok(());
                     }
                 }
@@ -2730,8 +2877,13 @@ impl Vm {
                         self.field_cache.insert(rtti_ptr, slot, index);
                     }
 
-                    if let Some(mut v) = data.get_mut(index)? {
-                        self.worklist.replace(&mut v, value.clone());
+                    let v = if let Repr::Inline(inline) = value.as_ref() {
+                        Value::from(*inline)
+                    } else {
+                        value.clone()
+                    };
+
+                    if data.set_at(index, v, &mut self.worklist)? {
                         return Ok(());
                     }
                 }
@@ -2792,8 +2944,7 @@ impl Vm {
                 let rtti_ptr = Arc::as_ptr(rtti) as usize;
 
                 if let Some(index) = self.field_cache.get(rtti_ptr, slot) {
-                    if let Some(value) = data.get_ref(index)? {
-                        let value = value.clone();
+                    if let Some(value) = data.get_clone(index)? {
                         self.store(out, value)?;
                         return Ok(());
                     }
@@ -2815,11 +2966,10 @@ impl Vm {
                     self.field_cache.insert(rtti_ptr, slot, index);
                 }
 
-                let Some(value) = data.get_ref(index)? else {
+                let Some(value) = data.get_clone(index)? else {
                     return Err(VmError::new(VmErrorKind::ObjectIndexMissing { slot }));
                 };
 
-                let value = value.clone();
                 self.store(out, value)?;
                 return Ok(());
             }
@@ -3607,7 +3757,7 @@ impl Vm {
                     *slot = c.wrapping_add(1);
                 }
 
-                self.store(out, c)?;
+                self.store_inline(out, Inline::Signed(c))?;
                 Ok(())
             }
             (Repr::Inline(Inline::Unsigned(c)), Repr::Inline(Inline::Unsigned(e))) => {
@@ -3622,7 +3772,27 @@ impl Vm {
                     *slot = c.wrapping_add(1);
                 }
 
-                self.store(out, c)?;
+                self.store_inline(out, Inline::Unsigned(c))?;
+                Ok(())
+            }
+            (Repr::Inline(Inline::Signed(c)), Repr::Inline(Inline::Unsigned(e))) => {
+                let c = *c;
+                let Ok(e) = i64::try_from(*e) else {
+                    return self.op_iter_range_next_slow(cur, end, jump, out);
+                };
+
+                *self.stack.at_mut(end)? = Value::from(e);
+
+                if c >= e {
+                    self.ip = self.unit.translate(jump)?;
+                    return Ok(());
+                }
+
+                if let Repr::Inline(Inline::Signed(slot)) = self.stack.at_mut(cur)?.as_mut() {
+                    *slot = c.wrapping_add(1);
+                }
+
+                self.store_inline(out, Inline::Signed(c))?;
                 Ok(())
             }
             _ => self.op_iter_range_next_slow(cur, end, jump, out),
@@ -3746,57 +3916,112 @@ impl Vm {
         // NB: kept outside of the machine, since the environment refers to it
         // while the machine is being mutated.
         let random = self.random.share()?;
+        let unit = self.unit.clone();
+        let code = unit.instructions().as_bytes();
 
         // NB: set up environment so that native function can access context and
         // unit.
         let _guard = runtime::env::Guard::new(
             self.context.clone(),
-            self.unit.clone(),
+            unit.clone(),
             self.globals.clone(),
             &random,
             diagnostics,
         );
 
-        let result = self.run_loop();
+        let result = if budget::is_active() {
+            self.run_loop::<true>(code)
+        } else {
+            self.run_loop::<false>(code)
+        };
         self.has_diagnostics = prev_has_diagnostics;
         result
     }
 
-    #[inline(always)]
-    fn run_loop(&mut self) -> Result<VmHalt, VmError> {
+    #[cfg_attr(not(debug_assertions), inline(always))]
+    fn run_loop<const BUDGETED: bool>(&mut self, code: &[u8]) -> Result<VmHalt, VmError> {
         loop {
-            if !budget::take() {
-                return Ok(VmHalt::Limited);
-            }
+            // Most instructions only touch the current call frame, so they are
+            // run without storing the instruction pointer or looking the frame
+            // up again in between. Anything which `fast` turns down has not had
+            // an effect yet, and is run from the start by its handler below.
+            let (op_ip, op) = {
+                let mut ip = self.ip;
+                let frame = self.stack.frame_mut();
 
-            let Some(mut cursor) = self.unit.instructions().cursor_at(self.ip) else {
-                return Err(VmError::new(VmErrorKind::IpOutOfBounds {
-                    ip: self.ip,
-                    length: self.unit.instructions().end(),
-                }));
+                loop {
+                    if BUDGETED && !budget::take() {
+                        self.ip = ip;
+                        return Ok(VmHalt::Limited);
+                    }
+
+                    let Some((inst, &op_byte)) = code.get(ip..).and_then(|c| Some((c, c.first()?)))
+                    else {
+                        self.ip = ip;
+                        return Err(VmError::new(VmErrorKind::IpOutOfBounds {
+                            ip,
+                            length: code.len(),
+                        }));
+                    };
+
+                    let Some(op) = inst::OpCode::from_u8(op_byte) else {
+                        self.ip = ip;
+                        return Err(super::unit::BadInstruction { ip }.into());
+                    };
+
+                    let next = match op {
+                        inst::OpCode::Add => {
+                            fast::arithmetic(InstArithmeticOp::Add, inst, ip, frame)
+                        }
+                        inst::OpCode::Sub => {
+                            fast::arithmetic(InstArithmeticOp::Sub, inst, ip, frame)
+                        }
+                        inst::OpCode::Mul => {
+                            fast::arithmetic(InstArithmeticOp::Mul, inst, ip, frame)
+                        }
+                        inst::OpCode::Div => {
+                            fast::arithmetic(InstArithmeticOp::Div, inst, ip, frame)
+                        }
+                        inst::OpCode::AssignArithmetic => {
+                            fast::assign_arithmetic(inst, ip, frame, &self.field_cache)
+                        }
+                        inst::OpCode::ObjectIndexGetAt => {
+                            fast::field_get(inst, ip, frame, &self.field_cache)
+                        }
+                        inst::OpCode::ObjectIndexSet => {
+                            fast::field_set(inst, ip, frame, &self.field_cache, &mut self.worklist)
+                        }
+                        inst::OpCode::IterRangeNext => {
+                            fast::iter_range_next(inst, code.len(), ip, frame)
+                        }
+                        inst::OpCode::Jump => fast::jump(inst, code.len(), ip),
+                        inst::OpCode::JumpIf => fast::jump_if(true, inst, code.len(), ip, frame),
+                        inst::OpCode::JumpIfNot => {
+                            fast::jump_if(false, inst, code.len(), ip, frame)
+                        }
+                        _ => None,
+                    };
+
+                    let Some(next) = next else {
+                        self.ip = ip;
+                        break (ip, op);
+                    };
+
+                    ip = next;
+                }
             };
-
-            let start_remaining = cursor.remaining();
-            let op = cursor
-                .read_opcode()
-                .map_err(|_| super::unit::BadInstruction { ip: self.ip })?;
 
             macro_rules! decode_body {
                 ($body:ty) => {{
-                    decode_body::<$body>(
-                        &mut cursor,
-                        &mut self.ip,
-                        &mut self.last_ip_len,
-                        op,
-                        start_remaining,
-                    )?
+                    decode_body_at::<$body>(code, op_ip, &mut self.ip, op)?
                 }};
             }
 
             match op {
                 inst::OpCode::Allocate => {
-                    let body = decode_body!(inst::body::Allocate);
-                    self.op_allocate(body.size)?;
+                    let [size] = read_fixed::<1>(code, &mut self.ip)?;
+                    let size = size as usize;
+                    self.op_allocate(size)?;
                 }
                 inst::OpCode::Not => {
                     let body = decode_body!(inst::body::Not);
@@ -3835,8 +4060,9 @@ impl Vm {
                     self.op_load_instance_fn(body.addr, body.hash, body.out)?;
                 }
                 inst::OpCode::IndexGet => {
-                    let body = decode_body!(inst::body::IndexGet);
-                    self.op_index_get(body.target, body.index, body.out)?;
+                    let [t, i, o] = read_fixed::<3>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_index_get(Address::from_u32(t), Address::from_u32(i), out)?;
                 }
                 inst::OpCode::TupleIndexSet => {
                     let body = decode_body!(inst::body::TupleIndexSet);
@@ -3851,25 +4077,31 @@ impl Vm {
                     self.op_tuple_index_get_back_at(body.addr, body.index, body.out)?;
                 }
                 inst::OpCode::ObjectIndexSet => {
-                    let body = decode_body!(inst::body::ObjectIndexSet);
-                    self.op_object_index_set(body.target, body.slot, body.value)?;
+                    let [target, slot, value] = read_fixed::<3>(code, &mut self.ip)?;
+                    self.op_object_index_set(
+                        Address::from_u32(target),
+                        slot as usize,
+                        Address::from_u32(value),
+                    )?;
                 }
                 inst::OpCode::ObjectIndexGetAt => {
-                    let body = decode_body!(inst::body::ObjectIndexGetAt);
-                    self.op_object_index_get_at(body.addr, body.slot, body.out)?;
+                    let [addr, slot, o] = read_fixed::<3>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_object_index_get_at(Address::from_u32(addr), slot as usize, out)?;
                 }
                 inst::OpCode::IndexSet => {
                     let body = decode_body!(inst::body::IndexSet);
                     self.op_index_set(body.target, body.index, body.value)?;
                 }
                 inst::OpCode::Return => {
-                    let body = decode_body!(inst::body::Return);
-                    if let Some(out) = self.op_return(body.addr)? {
+                    let [addr] = read_fixed::<1>(code, &mut self.ip)?;
+                    let addr = Address::from_u32(addr);
+                    if let Some(out) = self.op_return(addr)? {
                         return Ok(VmHalt::Exited(out.as_addr()));
                     }
                 }
                 inst::OpCode::ReturnUnit => {
-                    let _ = decode_body!(inst::body::ReturnUnit);
+                    self.ip = op_ip + 1;
                     if let Some(out) = self.op_return_unit()? {
                         return Ok(VmHalt::Exited(out.as_addr()));
                     }
@@ -3895,32 +4127,36 @@ impl Vm {
                     self.op_store(body.value, body.out)?;
                 }
                 inst::OpCode::Copy => {
-                    let body = decode_body!(inst::body::Copy);
-                    self.op_copy(body.addr, body.out)?;
+                    let [addr, o] = read_fixed::<2>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_copy(Address::from_u32(addr), out)?;
                 }
                 inst::OpCode::Move => {
-                    let body = decode_body!(inst::body::Move);
-                    self.op_move(body.addr, body.out)?;
+                    let [addr, o] = read_fixed::<2>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_move(Address::from_u32(addr), out)?;
                 }
                 inst::OpCode::Drop => {
-                    let body = decode_body!(inst::body::Drop);
-                    self.op_drop(body.set)?;
+                    let [set] = read_fixed::<1>(code, &mut self.ip)?;
+                    let set = set as usize;
+                    self.op_drop(set)?;
                 }
                 inst::OpCode::Swap => {
-                    let body = decode_body!(inst::body::Swap);
-                    self.op_swap(body.a, body.b)?;
+                    let [a, b] = read_fixed::<2>(code, &mut self.ip)?;
+                    self.op_swap(Address::from_u32(a), Address::from_u32(b))?;
                 }
                 inst::OpCode::Jump => {
-                    let body = decode_body!(inst::body::Jump);
-                    self.op_jump(body.jump)?;
+                    let [jump] = read_fixed::<1>(code, &mut self.ip)?;
+                    let jump = jump as usize;
+                    self.op_jump(jump)?;
                 }
                 inst::OpCode::JumpIf => {
-                    let body = decode_body!(inst::body::JumpIf);
-                    self.op_jump_if(body.cond, body.jump)?;
+                    let [cond, jump] = read_fixed::<2>(code, &mut self.ip)?;
+                    self.op_jump_if(Address::from_u32(cond), jump as usize)?;
                 }
                 inst::OpCode::JumpIfNot => {
-                    let body = decode_body!(inst::body::JumpIfNot);
-                    self.op_jump_if_not(body.cond, body.jump)?;
+                    let [cond, jump] = read_fixed::<2>(code, &mut self.ip)?;
+                    self.op_jump_if_not(Address::from_u32(cond), jump as usize)?;
                 }
                 inst::OpCode::Vec => {
                     let body = decode_body!(inst::body::Vec);
@@ -4069,12 +4305,59 @@ impl Vm {
                     self.op_assign_shift(body.op, body.target, body.rhs)?;
                 }
                 inst::OpCode::IterNext => {
-                    let body = decode_body!(inst::body::IterNext);
-                    self.op_iter_next(body.addr, body.jump, body.out)?;
+                    let [addr, jump, o] = read_fixed::<3>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_iter_next(Address::from_u32(addr), jump as usize, out)?;
                 }
                 inst::OpCode::IterRangeNext => {
-                    let body = decode_body!(inst::body::IterRangeNext);
-                    self.op_iter_range_next(body.cur, body.end, body.jump, body.out)?;
+                    let [cur, end, jump, o] = read_fixed::<4>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_iter_range_next(
+                        Address::from_u32(cur),
+                        Address::from_u32(end),
+                        jump as usize,
+                        out,
+                    )?;
+                }
+                inst::OpCode::Add => {
+                    let [a, b, o] = read_fixed::<3>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_arithmetic(
+                        InstArithmeticOp::Add,
+                        Address::from_u32(a),
+                        Address::from_u32(b),
+                        out,
+                    )?;
+                }
+                inst::OpCode::Sub => {
+                    let [a, b, o] = read_fixed::<3>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_arithmetic(
+                        InstArithmeticOp::Sub,
+                        Address::from_u32(a),
+                        Address::from_u32(b),
+                        out,
+                    )?;
+                }
+                inst::OpCode::Mul => {
+                    let [a, b, o] = read_fixed::<3>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_arithmetic(
+                        InstArithmeticOp::Mul,
+                        Address::from_u32(a),
+                        Address::from_u32(b),
+                        out,
+                    )?;
+                }
+                inst::OpCode::Div => {
+                    let [a, b, o] = read_fixed::<3>(code, &mut self.ip)?;
+                    let out = decode_output_raw(o, op_ip)?;
+                    self.op_arithmetic(
+                        InstArithmeticOp::Div,
+                        Address::from_u32(a),
+                        Address::from_u32(b),
+                        out,
+                    )?;
                 }
                 inst::OpCode::Panic => {
                     let body = decode_body!(inst::body::Panic);
@@ -4093,7 +4376,6 @@ impl TryClone for Vm {
             context: self.context.clone(),
             unit: self.unit.clone(),
             ip: self.ip,
-            last_ip_len: self.last_ip_len,
             has_diagnostics: false,
             stack: self.stack.try_clone()?,
             call_frames: self.call_frames.try_clone()?,
@@ -4153,21 +4435,67 @@ impl TryClone for CallFrame {
 }
 
 #[cfg_attr(not(debug_assertions), inline(always))]
-fn decode_body<B>(
-    cursor: &mut super::unit::codec::ByteReader<'_>,
+fn read_fixed<const N: usize>(
+    code: &[u8],
     ip: &mut usize,
-    last_ip_len: &mut u8,
+) -> Result<[u32; N], super::unit::BadInstruction> {
+    let Some((words, next)) = code
+        .get(*ip..)
+        .and_then(|inst| read_operands::<N>(inst, *ip))
+    else {
+        return Err(super::unit::BadInstruction { ip: *ip });
+    };
+
+    *ip = next;
+    Ok(words)
+}
+
+/// Read the `N` words of operands which follow the opcode of the instruction
+/// that `inst` starts with, and the position of the instruction after it.
+///
+/// The words are read out of the bytecode as they are. Copying the operands out
+/// as bytes first has them loaded and put back together one byte at a time.
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn read_operands<const N: usize>(inst: &[u8], ip: usize) -> Option<([u32; N], usize)> {
+    let (_, operands) = inst.split_first()?;
+    let (words, _) = operands.as_chunks::<4>();
+    let words = words.first_chunk::<N>()?;
+
+    // The position cannot wrap around while the operands are in bounds, and is
+    // checked against the bytecode before anything is read from it.
+    let next = ip.wrapping_add(1 + N * 4);
+    Some((words.map(u32::from_ne_bytes), next))
+}
+
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn decode_output_raw(raw: u32, ip: usize) -> Result<Output, super::unit::BadInstruction> {
+    if raw == u32::MAX {
+        return Ok(Output::discard());
+    }
+
+    Output::try_keep(raw as usize).ok_or(super::unit::BadInstruction { ip })
+}
+
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn decode_body_at<B>(
+    code: &[u8],
+    op_ip: usize,
+    ip: &mut usize,
     #[allow(unused_variables)] op: inst::OpCode,
-    start_remaining: usize,
 ) -> Result<B, super::unit::BadInstruction>
 where
     B: inst::InstBody + core::fmt::Debug,
 {
-    let body = B::decode_body(cursor).map_err(|_| super::unit::BadInstruction { ip: *ip })?;
+    let tail = code
+        .get(op_ip + 1..)
+        .ok_or(super::unit::BadInstruction { ip: op_ip })?;
+    let mut cursor = super::unit::codec::ByteReader::new(tail);
+    let start_remaining = cursor.remaining();
+    *ip = op_ip + 1;
+    let body = B::decode_body(&mut cursor).map_err(|_| super::unit::BadInstruction { ip: *ip })?;
     let inst_len = start_remaining.wrapping_sub(cursor.remaining());
     tracing::trace!(ip = ?*ip, ?op, ?body);
     *ip = ip.wrapping_add(inst_len);
-    *last_ip_len = inst_len as u8;
     Ok(body)
 }
 

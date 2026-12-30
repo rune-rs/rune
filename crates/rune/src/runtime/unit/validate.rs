@@ -477,6 +477,10 @@ impl Unit {
                 }
                 Kind::Op { a, b, out, .. }
                 | Kind::Arithmetic { a, b, out, .. }
+                | Kind::Add { a, b, out }
+                | Kind::Sub { a, b, out }
+                | Kind::Mul { a, b, out }
+                | Kind::Div { a, b, out }
                 | Kind::Bitwise { a, b, out, .. }
                 | Kind::Shift { a, b, out, .. } => {
                     validate_address(a, max_items)?;
