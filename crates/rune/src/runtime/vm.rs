@@ -1781,33 +1781,41 @@ impl Vm {
         rhs: Address,
         out: Output,
     ) -> Result<(), VmError> {
-        let ops = ArithmeticOps::from_op(op);
-
         let lhs = self.stack.at(lhs);
         let rhs = self.stack.at(rhs);
 
         'fallback: {
             let inline = match (lhs.as_ref(), rhs.as_ref()) {
+                (Repr::Inline(Inline::Float(lhs)), Repr::Inline(Inline::Float(rhs))) => {
+                    Inline::Float(eval_arithmetic_f64(op, *lhs, *rhs))
+                }
+                (Repr::Inline(Inline::Signed(lhs)), Repr::Inline(Inline::Signed(rhs))) => {
+                    let value = eval_arithmetic_i64(op, *lhs, *rhs)
+                        .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
+                    Inline::Signed(value)
+                }
+                (Repr::Inline(Inline::Unsigned(lhs)), Repr::Inline(Inline::Unsigned(rhs))) => {
+                    let value = eval_arithmetic_u64(op, *lhs, *rhs)
+                        .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
+                    Inline::Unsigned(value)
+                }
                 (Repr::Inline(lhs), Repr::Inline(rhs)) => match (lhs, rhs) {
                     (Inline::Unsigned(lhs), rhs) => {
                         let rhs = rhs.as_integer()?;
-                        let value =
-                            (ops.u64)(*lhs, rhs).ok_or_else(|| (ops.error)(i128::from(rhs)))?;
+                        let value = eval_arithmetic_u64(op, *lhs, rhs)
+                            .ok_or_else(|| arithmetic_error(op, i128::from(rhs)))?;
                         Inline::Unsigned(value)
                     }
                     (Inline::Signed(lhs), rhs) => {
                         let rhs = rhs.as_integer()?;
-                        let value =
-                            (ops.i64)(*lhs, rhs).ok_or_else(|| (ops.error)(i128::from(rhs)))?;
+                        let value = eval_arithmetic_i64(op, *lhs, rhs)
+                            .ok_or_else(|| arithmetic_error(op, i128::from(rhs)))?;
                         Inline::Signed(value)
                     }
-                    (Inline::Float(lhs), Inline::Float(rhs)) => {
-                        let value = (ops.f64)(*lhs, *rhs);
-                        Inline::Float(value)
-                    }
                     (lhs, rhs) => {
+                        let protocol = arithmetic_protocol(op);
                         return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                            op: ops.protocol.name,
+                            op: protocol.name,
                             lhs: lhs.type_info(),
                             rhs: rhs.type_info(),
                         }));
@@ -1817,8 +1825,9 @@ impl Vm {
                     break 'fallback;
                 }
                 (lhs, rhs) => {
+                    let protocol = arithmetic_protocol(op);
                     return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                        op: ops.protocol.name,
+                        op: protocol.name,
                         lhs: lhs.type_info(),
                         rhs: rhs.type_info(),
                     }));
@@ -1829,16 +1838,17 @@ impl Vm {
             return Ok(());
         }
 
+        let protocol = arithmetic_protocol(op);
         let lhs = lhs.clone();
         let rhs = rhs.clone();
 
         let mut args = DynGuardedArgs::new((rhs.clone(),));
 
         if let CallResult::Unsupported(lhs) =
-            self.call_instance_fn(Isolated::None, lhs, &ops.protocol, &mut args, out)?
+            self.call_instance_fn(Isolated::None, lhs, &protocol, &mut args, out)?
         {
             return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                op: ops.protocol.name,
+                op: protocol.name,
                 lhs: lhs.type_info(),
                 rhs: rhs.type_info(),
             }));
@@ -1855,8 +1865,6 @@ impl Vm {
         rhs: Address,
         out: Output,
     ) -> Result<(), VmError> {
-        let ops = BitwiseOps::from_op(op);
-
         let lhs = self.stack.at(lhs);
         let rhs = self.stack.at(rhs);
 
@@ -1864,24 +1872,22 @@ impl Vm {
             let inline = match (lhs.as_ref(), rhs.as_ref()) {
                 (Repr::Inline(Inline::Unsigned(lhs)), Repr::Inline(rhs)) => {
                     let rhs = rhs.as_integer()?;
-                    let value = (ops.u64)(*lhs, rhs);
-                    Inline::Unsigned(value)
+                    Inline::Unsigned(eval_bitwise_u64(op, *lhs, rhs))
                 }
                 (Repr::Inline(Inline::Signed(lhs)), Repr::Inline(rhs)) => {
                     let rhs = rhs.as_integer()?;
-                    let value = (ops.i64)(*lhs, rhs);
-                    Inline::Signed(value)
+                    Inline::Signed(eval_bitwise_i64(op, *lhs, rhs))
                 }
                 (Repr::Inline(Inline::Bool(lhs)), Repr::Inline(Inline::Bool(rhs))) => {
-                    let value = (ops.bool)(*lhs, *rhs);
-                    Inline::Bool(value)
+                    Inline::Bool(eval_bitwise_bool(op, *lhs, *rhs))
                 }
                 (Repr::Any(_), _) => {
                     break 'fallback;
                 }
                 (lhs, rhs) => {
+                    let protocol = bitwise_protocol(op);
                     return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                        op: ops.protocol.name,
+                        op: protocol.name,
                         lhs: lhs.type_info(),
                         rhs: rhs.type_info(),
                     }));
@@ -1892,16 +1898,17 @@ impl Vm {
             return Ok(());
         };
 
+        let protocol = bitwise_protocol(op);
         let lhs = lhs.clone();
         let rhs = rhs.clone();
 
         let mut args = DynGuardedArgs::new((&rhs,));
 
         if let CallResult::Unsupported(lhs) =
-            self.call_instance_fn(Isolated::None, lhs, &ops.protocol, &mut args, out)?
+            self.call_instance_fn(Isolated::None, lhs, &protocol, &mut args, out)?
         {
             return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                op: ops.protocol.name,
+                op: protocol.name,
                 lhs: lhs.type_info(),
                 rhs: rhs.type_info(),
             }));
@@ -1918,26 +1925,29 @@ impl Vm {
         rhs: Address,
         out: Output,
     ) -> Result<(), VmError> {
-        let ops = ShiftOps::from_op(op);
-
         let (lhs, rhs) = 'fallback: {
             let inline = {
                 match self.stack.pair(lhs, rhs)? {
                     Pair::Same(value) => match value.as_mut() {
                         Repr::Inline(Inline::Unsigned(value)) => {
-                            let shift = u32::try_from(*value).ok().ok_or_else(ops.error)?;
-                            let value = (ops.u64)(*value, shift).ok_or_else(ops.error)?;
+                            let shift =
+                                u32::try_from(*value).ok().ok_or_else(|| shift_error(op))?;
+                            let value =
+                                eval_shift_u64(op, *value, shift).ok_or_else(|| shift_error(op))?;
                             Inline::Unsigned(value)
                         }
                         Repr::Inline(Inline::Signed(value)) => {
-                            let shift = u32::try_from(*value).ok().ok_or_else(ops.error)?;
-                            let value = (ops.i64)(*value, shift).ok_or_else(ops.error)?;
+                            let shift =
+                                u32::try_from(*value).ok().ok_or_else(|| shift_error(op))?;
+                            let value =
+                                eval_shift_i64(op, *value, shift).ok_or_else(|| shift_error(op))?;
                             Inline::Signed(value)
                         }
                         Repr::Any(..) => break 'fallback (value.clone(), value.clone()),
                         value => {
+                            let protocol = shift_protocol(op);
                             return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                                op: ops.protocol.name,
+                                op: protocol.name,
                                 lhs: value.type_info(),
                                 rhs: value.type_info(),
                             }));
@@ -1946,20 +1956,23 @@ impl Vm {
                     Pair::Pair(lhs, rhs) => match (lhs.as_mut(), rhs.as_ref()) {
                         (Repr::Inline(Inline::Unsigned(lhs)), Repr::Inline(rhs)) => {
                             let rhs = rhs.as_integer()?;
-                            let value = (ops.u64)(*lhs, rhs).ok_or_else(ops.error)?;
+                            let value =
+                                eval_shift_u64(op, *lhs, rhs).ok_or_else(|| shift_error(op))?;
                             Inline::Unsigned(value)
                         }
                         (Repr::Inline(Inline::Signed(lhs)), Repr::Inline(rhs)) => {
                             let rhs = rhs.as_integer()?;
-                            let value = (ops.i64)(*lhs, rhs).ok_or_else(ops.error)?;
+                            let value =
+                                eval_shift_i64(op, *lhs, rhs).ok_or_else(|| shift_error(op))?;
                             Inline::Signed(value)
                         }
                         (Repr::Any(..), _) => {
                             break 'fallback (lhs.clone(), rhs.clone());
                         }
                         (lhs, rhs) => {
+                            let protocol = shift_protocol(op);
                             return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                                op: ops.protocol.name,
+                                op: protocol.name,
                                 lhs: lhs.type_info(),
                                 rhs: rhs.type_info(),
                             }));
@@ -1972,13 +1985,14 @@ impl Vm {
             return Ok(());
         };
 
+        let protocol = shift_protocol(op);
         let mut args = DynGuardedArgs::new((rhs.clone(),));
 
         if let CallResult::Unsupported(lhs) =
-            self.call_instance_fn(Isolated::None, lhs, &ops.protocol, &mut args, out)?
+            self.call_instance_fn(Isolated::None, lhs, &protocol, &mut args, out)?
         {
             return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                op: ops.protocol.name,
+                op: protocol.name,
                 lhs: lhs.type_info(),
                 rhs: rhs.type_info(),
             }));
@@ -1994,58 +2008,70 @@ impl Vm {
         target: InstTarget,
         rhs: Address,
     ) -> Result<(), VmError> {
-        let ops = AssignArithmeticOps::from_op(op);
-
         let fallback = match target_value(&mut self.stack, &self.unit, target, rhs)? {
             TargetValue::Same(value) => match value.as_mut() {
+                Repr::Inline(Inline::Float(value)) => {
+                    *value = eval_arithmetic_f64(op, *value, *value);
+                    return Ok(());
+                }
                 Repr::Inline(Inline::Signed(value)) => {
-                    let out =
-                        (ops.i64)(*value, *value).ok_or_else(|| (ops.error)(i128::from(*value)))?;
+                    let out = eval_arithmetic_i64(op, *value, *value)
+                        .ok_or_else(|| arithmetic_error(op, i128::from(*value)))?;
                     *value = out;
                     return Ok(());
                 }
                 Repr::Inline(Inline::Unsigned(value)) => {
-                    let out =
-                        (ops.u64)(*value, *value).ok_or_else(|| (ops.error)(i128::from(*value)))?;
-                    *value = out;
-                    return Ok(());
-                }
-                Repr::Inline(Inline::Float(value)) => {
-                    let out = (ops.f64)(*value, *value);
+                    let out = eval_arithmetic_u64(op, *value, *value)
+                        .ok_or_else(|| arithmetic_error(op, i128::from(*value)))?;
                     *value = out;
                     return Ok(());
                 }
                 Repr::Any(..) => TargetFallback::Value(value.clone(), value.clone()),
                 value => {
+                    let protocol = assign_arithmetic_protocol(op);
                     return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                        op: ops.protocol.name,
+                        op: protocol.name,
                         lhs: value.type_info(),
                         rhs: value.type_info(),
                     }));
                 }
             },
             TargetValue::Pair(mut lhs, rhs) => match (lhs.as_mut(), rhs.as_ref()) {
+                (Repr::Inline(Inline::Float(lhs)), Repr::Inline(Inline::Float(rhs))) => {
+                    *lhs = eval_arithmetic_f64(op, *lhs, *rhs);
+                    return Ok(());
+                }
+                (Repr::Inline(Inline::Signed(lhs)), Repr::Inline(Inline::Signed(rhs))) => {
+                    let out = eval_arithmetic_i64(op, *lhs, *rhs)
+                        .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
+                    *lhs = out;
+                    return Ok(());
+                }
+                (Repr::Inline(Inline::Unsigned(lhs)), Repr::Inline(Inline::Unsigned(rhs))) => {
+                    let out = eval_arithmetic_u64(op, *lhs, *rhs)
+                        .ok_or_else(|| arithmetic_error(op, i128::from(*rhs)))?;
+                    *lhs = out;
+                    return Ok(());
+                }
                 (Repr::Inline(Inline::Signed(lhs)), Repr::Inline(rhs)) => {
                     let rhs = rhs.as_integer()?;
-                    let out = (ops.i64)(*lhs, rhs).ok_or_else(|| (ops.error)(i128::from(rhs)))?;
+                    let out = eval_arithmetic_i64(op, *lhs, rhs)
+                        .ok_or_else(|| arithmetic_error(op, i128::from(rhs)))?;
                     *lhs = out;
                     return Ok(());
                 }
                 (Repr::Inline(Inline::Unsigned(lhs)), Repr::Inline(rhs)) => {
                     let rhs = rhs.as_integer()?;
-                    let out = (ops.u64)(*lhs, rhs).ok_or_else(|| (ops.error)(i128::from(rhs)))?;
-                    *lhs = out;
-                    return Ok(());
-                }
-                (Repr::Inline(Inline::Float(lhs)), Repr::Inline(Inline::Float(rhs))) => {
-                    let out = (ops.f64)(*lhs, *rhs);
+                    let out = eval_arithmetic_u64(op, *lhs, rhs)
+                        .ok_or_else(|| arithmetic_error(op, i128::from(rhs)))?;
                     *lhs = out;
                     return Ok(());
                 }
                 (Repr::Any(..), _) => TargetFallback::Value(lhs.clone(), rhs.clone()),
                 (lhs, rhs) => {
+                    let protocol = assign_arithmetic_protocol(op);
                     return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                        op: ops.protocol.name,
+                        op: protocol.name,
                         lhs: lhs.type_info(),
                         rhs: rhs.type_info(),
                     }));
@@ -2054,7 +2080,8 @@ impl Vm {
             TargetValue::Fallback(fallback) => fallback,
         };
 
-        self.target_fallback_assign(fallback, &ops.protocol)
+        let protocol = assign_arithmetic_protocol(op);
+        self.target_fallback_assign(fallback, &protocol)
     }
 
     #[cfg_attr(feature = "bench", inline(never))]
@@ -2064,29 +2091,25 @@ impl Vm {
         target: InstTarget,
         rhs: Address,
     ) -> Result<(), VmError> {
-        let ops = AssignBitwiseOps::from_ops(op);
-
         let fallback = match target_value(&mut self.stack, &self.unit, target, rhs)? {
             TargetValue::Same(value) => match value.as_mut() {
                 Repr::Inline(Inline::Unsigned(value)) => {
-                    let rhs = *value;
-                    (ops.u64)(value, rhs);
+                    *value = eval_bitwise_u64(op, *value, *value);
                     return Ok(());
                 }
                 Repr::Inline(Inline::Signed(value)) => {
-                    let rhs = *value;
-                    (ops.i64)(value, rhs);
+                    *value = eval_bitwise_i64(op, *value, *value);
                     return Ok(());
                 }
                 Repr::Inline(Inline::Bool(value)) => {
-                    let rhs = *value;
-                    (ops.bool)(value, rhs);
+                    *value = eval_bitwise_bool(op, *value, *value);
                     return Ok(());
                 }
                 Repr::Any(..) => TargetFallback::Value(value.clone(), value.clone()),
                 value => {
+                    let protocol = assign_bitwise_protocol(op);
                     return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                        op: ops.protocol.name,
+                        op: protocol.name,
                         lhs: value.type_info(),
                         rhs: value.type_info(),
                     }));
@@ -2095,22 +2118,23 @@ impl Vm {
             TargetValue::Pair(mut lhs, rhs) => match (lhs.as_mut(), rhs.as_ref()) {
                 (Repr::Inline(Inline::Unsigned(lhs)), Repr::Inline(rhs)) => {
                     let rhs = rhs.as_integer()?;
-                    (ops.u64)(lhs, rhs);
+                    *lhs = eval_bitwise_u64(op, *lhs, rhs);
                     return Ok(());
                 }
                 (Repr::Inline(Inline::Signed(lhs)), Repr::Inline(rhs)) => {
                     let rhs = rhs.as_integer()?;
-                    (ops.i64)(lhs, rhs);
+                    *lhs = eval_bitwise_i64(op, *lhs, rhs);
                     return Ok(());
                 }
                 (Repr::Inline(Inline::Bool(lhs)), Repr::Inline(Inline::Bool(rhs))) => {
-                    (ops.bool)(lhs, *rhs);
+                    *lhs = eval_bitwise_bool(op, *lhs, *rhs);
                     return Ok(());
                 }
                 (Repr::Any(..), ..) => TargetFallback::Value(lhs.clone(), rhs.clone()),
                 (lhs, rhs) => {
+                    let protocol = assign_bitwise_protocol(op);
                     return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                        op: ops.protocol.name,
+                        op: protocol.name,
                         lhs: lhs.type_info(),
                         rhs: rhs.type_info(),
                     }));
@@ -2119,7 +2143,8 @@ impl Vm {
             TargetValue::Fallback(fallback) => fallback,
         };
 
-        self.target_fallback_assign(fallback, &ops.protocol)
+        let protocol = assign_bitwise_protocol(op);
+        self.target_fallback_assign(fallback, &protocol)
     }
 
     #[cfg_attr(feature = "bench", inline(never))]
@@ -2129,26 +2154,25 @@ impl Vm {
         target: InstTarget,
         rhs: Address,
     ) -> Result<(), VmError> {
-        let ops = AssignShiftOps::from_op(op);
-
         let fallback = match target_value(&mut self.stack, &self.unit, target, rhs)? {
             TargetValue::Same(value) => match value.as_mut() {
                 Repr::Inline(Inline::Unsigned(value)) => {
-                    let shift = u32::try_from(*value).ok().ok_or_else(ops.error)?;
-                    let out = (ops.u64)(*value, shift).ok_or_else(ops.error)?;
+                    let shift = u32::try_from(*value).ok().ok_or_else(|| shift_error(op))?;
+                    let out = eval_shift_u64(op, *value, shift).ok_or_else(|| shift_error(op))?;
                     *value = out;
                     return Ok(());
                 }
                 Repr::Inline(Inline::Signed(value)) => {
-                    let shift = u32::try_from(*value).ok().ok_or_else(ops.error)?;
-                    let out = (ops.i64)(*value, shift).ok_or_else(ops.error)?;
+                    let shift = u32::try_from(*value).ok().ok_or_else(|| shift_error(op))?;
+                    let out = eval_shift_i64(op, *value, shift).ok_or_else(|| shift_error(op))?;
                     *value = out;
                     return Ok(());
                 }
                 Repr::Any(..) => TargetFallback::Value(value.clone(), value.clone()),
                 value => {
+                    let protocol = assign_shift_protocol(op);
                     return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                        op: ops.protocol.name,
+                        op: protocol.name,
                         lhs: value.type_info(),
                         rhs: value.type_info(),
                     }));
@@ -2157,20 +2181,21 @@ impl Vm {
             TargetValue::Pair(mut lhs, rhs) => match (lhs.as_mut(), rhs.as_ref()) {
                 (Repr::Inline(Inline::Unsigned(lhs)), Repr::Inline(rhs)) => {
                     let rhs = rhs.as_integer()?;
-                    let out = (ops.u64)(*lhs, rhs).ok_or_else(ops.error)?;
+                    let out = eval_shift_u64(op, *lhs, rhs).ok_or_else(|| shift_error(op))?;
                     *lhs = out;
                     return Ok(());
                 }
                 (Repr::Inline(Inline::Signed(lhs)), Repr::Inline(rhs)) => {
                     let rhs = rhs.as_integer()?;
-                    let out = (ops.i64)(*lhs, rhs).ok_or_else(ops.error)?;
+                    let out = eval_shift_i64(op, *lhs, rhs).ok_or_else(|| shift_error(op))?;
                     *lhs = out;
                     return Ok(());
                 }
                 (Repr::Any(..), _) => TargetFallback::Value(lhs.clone(), rhs.clone()),
                 (lhs, rhs) => {
+                    let protocol = assign_shift_protocol(op);
                     return Err(VmError::new(VmErrorKind::UnsupportedBinaryOperation {
-                        op: ops.protocol.name,
+                        op: protocol.name,
                         lhs: lhs.type_info(),
                         rhs: rhs.type_info(),
                     }));
@@ -2179,7 +2204,8 @@ impl Vm {
             TargetValue::Fallback(fallback) => fallback,
         };
 
-        self.target_fallback_assign(fallback, &ops.protocol)
+        let protocol = assign_shift_protocol(op);
+        self.target_fallback_assign(fallback, &protocol)
     }
 
     /// Perform an index set operation.
