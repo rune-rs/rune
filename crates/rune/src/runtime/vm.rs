@@ -2308,7 +2308,10 @@ impl Vm {
 
     #[cfg_attr(feature = "bench", inline(never))]
     fn op_return(&mut self, addr: Address) -> Result<Option<Output>, VmError> {
-        let return_value = self.stack.at(addr).clone();
+        let return_value = match self.stack.at_mut(addr) {
+            Ok(slot) => Value::take(slot),
+            Err(_) => Value::empty(),
+        };
         self.op_return_internal(return_value)
     }
 

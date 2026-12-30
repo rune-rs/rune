@@ -121,20 +121,26 @@ impl Worklist {
     /// frames which descending into them would cost.
     #[inline]
     pub(crate) fn dismantle(&mut self, value: Value) {
-        let repr = value.take_repr();
-
-        // Values which cannot contain other values are the common case and
-        // need nothing to take apart.
-        if matches!(repr, Repr::Inline(..)) {
+        if value.is_inline() {
+            core::mem::forget(value);
             return;
         }
 
-        self.dismantle_repr(repr);
+        if !value.needs_dismantle() {
+            drop(value);
+            return;
+        }
+
+        self.dismantle_repr(value.take_repr());
     }
 
     /// Take the value out of `slot`, leaving it empty, and take it apart.
     #[inline]
     pub(crate) fn take(&mut self, slot: &mut Value) {
+        if slot.is_inline() {
+            return;
+        }
+
         self.dismantle(Value::take(slot));
     }
 
@@ -142,6 +148,12 @@ impl Worklist {
     /// than leaving it to its destructor.
     #[inline]
     pub(crate) fn replace(&mut self, slot: &mut Value, value: Value) {
+        if slot.is_inline() {
+            // SAFETY: `slot` is inline and has no drop glue.
+            unsafe { core::ptr::write(slot, value) };
+            return;
+        }
+
         self.dismantle(replace(slot, value));
     }
 
@@ -152,12 +164,17 @@ impl Worklist {
     /// memory the walk grows rather than each growing its own.
     pub(crate) fn dismantle_all<'a>(&mut self, values: impl IntoIterator<Item = &'a mut Value>) {
         for slot in values {
+            if slot.is_inline() {
+                continue;
+            }
+
             self.take(slot);
         }
     }
 
     /// Take apart a value which has already been taken out of the [`Value`]
     /// which held it, which is what a destructor has in hand.
+    #[cold]
     pub(crate) fn dismantle_repr(&mut self, repr: Repr) {
         #[cfg(test)]
         let _level = self::counters::Level::new();

@@ -126,6 +126,17 @@ impl AnyObj {
         unsafe { vtable(self).is_owned() && self.shared.as_ref().count.get() == 1 }
     }
 
+    /// Test whether dropping this handle requires dismantling child values.
+    #[inline(always)]
+    pub(crate) fn needs_dismantle(&self) -> bool {
+        // SAFETY: Since we have a reference to this object, we know that the
+        // shared data is live.
+        unsafe {
+            let vt = vtable(self);
+            vt.dismantle.is_some() && vt.is_owned() && self.shared.as_ref().count.get() == 1
+        }
+    }
+
     /// Hand over the values which the stored value is made of.
     ///
     /// This is how a graph of values is taken apart without recursing into it:
