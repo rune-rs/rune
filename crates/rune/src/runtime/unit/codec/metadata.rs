@@ -4,10 +4,9 @@ use crate::ast::{ByteIndex, Span};
 use crate::item::ComponentRef;
 use crate::runtime::const_value::{ConstNodeKind, ConstNodesError};
 use crate::runtime::debug::{DebugArgs, DebugSignature};
-use crate::runtime::unit::{Logic, UnitFn};
+use crate::runtime::unit::UnitFn;
 use crate::runtime::{
-    ConstValueBuf, DebugGlobal, DebugInfo, DebugInst, DebugLabel, Inline, Rtti, RttiKind,
-    StaticString,
+    ConstValueBuf, DebugGlobal, DebugInst, DebugLabel, Inline, Rtti, RttiKind, StaticString,
 };
 use crate::{Item, ItemBuf, SourceId};
 
@@ -53,28 +52,6 @@ codec_enum!(ConstNodeKind {
     2 => Bytes(v0),
     3 => Instance { hash, variant_hash, fields },
     4 => Object { keys },
-});
-
-codec_struct!(Logic {
-    storage,
-    functions,
-    static_strings,
-    static_bytes,
-    static_object_keys,
-    drop_sets,
-    rtti,
-    constants,
-    globals,
-    globals_rev,
-});
-
-codec_struct!(DebugInfo {
-    instructions,
-    functions,
-    functions_rev,
-    hash_to_ident,
-    globals,
-    declared,
 });
 
 codec_struct!(DebugInst {
