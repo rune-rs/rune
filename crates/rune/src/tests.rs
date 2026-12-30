@@ -549,6 +549,8 @@ mod macros;
 #[cfg(not(miri))]
 mod moved;
 #[cfg(not(miri))]
+mod object_shared_keys;
+#[cfg(not(miri))]
 mod option;
 #[cfg(not(miri))]
 mod patterns;

@@ -10,9 +10,12 @@ use crate as rune;
 
 use crate::alloc::prelude::*;
 use crate::support::Result;
+use crate::sync::Arc;
 use crate::Any;
 
-use super::{Access, Address, AnyObj, Bytes, FunctionHandler, Output, Tuple, TypeHash, Value};
+use super::{
+    Access, Address, AnyObj, Bytes, FunctionHandler, Object, Output, Tuple, TypeHash, Value,
+};
 
 #[derive(Debug, PartialEq, Eq, Any)]
 struct Thing(u32);
@@ -417,4 +420,47 @@ fn test_function_handler() {
     assert_eq!(t.join().unwrap(), 42);
 
     drop(handler2);
+}
+
+/// The iterators given to scripts point into the object and outlive the borrow
+/// they were made from, so they have to keep it alive. This covers objects which
+/// share their keys, including one which has had a key removed, and ones which do
+/// not.
+#[test]
+fn object_iterators_keep_the_object_alive() -> Result<()> {
+    let string = |s: &str| crate::alloc::String::try_from(s);
+
+    let keys = crate::alloc::Vec::try_from([string("a")?, string("b")?, string("c")?])?;
+    let keys = Arc::<[crate::alloc::String]>::try_from(keys).map_err(crate::alloc::Error::from)?;
+
+    for insert in [false, true] {
+        let mut values = [Value::from(1i64), Value::from(2i64), Value::from(3i64)];
+        let mut object = Object::with_keys(keys.clone(), 0, &mut values)?;
+        assert!(object.remove("b").is_some());
+
+        if insert {
+            object.insert(string("d")?, Value::from(4i64))?;
+        }
+
+        let len = if insert { 3 } else { 2 };
+
+        let value = Value::new(object)?;
+        let mut entries = Object::rune_iter(value.clone().into_ref::<Object>()?);
+        let mut keys = Object::rune_keys(value.clone().into_ref::<Object>()?);
+        let mut values = Object::rune_values(value.into_ref::<Object>()?);
+
+        assert_eq!((entries.len(), keys.len(), values.len()), (len, len, len));
+
+        for n in 0..len {
+            let (key, value) = entries.next()?.expect("Missing entry");
+            assert_eq!(keys.next()?, Some(key));
+            let expected = values.next()?.expect("Missing value").as_integer::<i64>()?;
+            assert_eq!(value.as_integer::<i64>()?, expected);
+            assert_eq!(entries.len(), len - n - 1);
+        }
+
+        assert!(entries.next()?.is_none());
+    }
+
+    Ok(())
 }

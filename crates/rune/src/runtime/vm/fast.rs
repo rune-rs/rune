@@ -9,12 +9,12 @@
 
 use crate::runtime::inst::{body, InstBody};
 use crate::runtime::unit::codec::ByteReader;
+use crate::runtime::{AnyObj, BorrowMut, Object, Unit, Value, Worklist};
 use crate::runtime::{AnySequence, Inline, InstArithmeticOp, InstTarget, Repr, Rtti, RttiKind};
-use crate::runtime::{Value, Worklist};
 use crate::sync::Arc;
 
 use super::ops::{eval_arithmetic_f64, eval_arithmetic_i64, eval_arithmetic_u64};
-use super::{read_operands, FieldCache};
+use super::{keys_ptr, read_operands, FieldCache};
 
 #[cfg_attr(not(debug_assertions), inline(always))]
 fn get(frame: &[Value], addr: u32) -> Option<&Repr> {
@@ -31,6 +31,62 @@ fn get_inline_mut(frame: &mut [Value], addr: u32) -> Option<&mut Inline> {
         Repr::Inline(inline) => Some(inline),
         _ => None,
     }
+}
+
+/// Find a field of an object, through the field cache if it shares its keys.
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn object_field<'a>(
+    object: &'a Object,
+    cache: &FieldCache,
+    unit: &Unit,
+    slot: usize,
+) -> Option<&'a Value> {
+    match object.shared_keys() {
+        Some((keys, _)) => object.get_at(cache.get(keys_ptr(keys), slot)?),
+        None => object_get(object, unit, slot),
+    }
+}
+
+/// Find a field by name. Kept out of line since hashing the name is what costs,
+/// and the run loop is better off without the code for it.
+#[inline(never)]
+fn object_get<'a>(object: &'a Object, unit: &Unit, slot: usize) -> Option<&'a Value> {
+    object.get(unit.lookup_string(slot)?.as_str())
+}
+
+/// See [`object_get`].
+#[inline(never)]
+fn object_get_mut<'a>(object: &'a mut Object, unit: &Unit, slot: usize) -> Option<&'a mut Value> {
+    object.get_mut(unit.lookup_string(slot)?.as_str())
+}
+
+/// Borrow an inline field of an object to change it.
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn object_field_mut<'a>(
+    any: &'a AnyObj,
+    cache: &FieldCache,
+    unit: &Unit,
+    slot: usize,
+) -> Option<BorrowMut<'a, Inline>> {
+    let object = any.try_borrow_mut::<Object>().ok()??;
+
+    BorrowMut::try_map(object, |object| {
+        let index = match object.shared_keys() {
+            Some((keys, _)) => Some(cache.get(keys_ptr(keys), slot)?),
+            None => None,
+        };
+
+        let value = match index {
+            Some(index) => object.get_at_mut(index)?,
+            None => object_get_mut(object, unit, slot)?,
+        };
+
+        match value.as_mut() {
+            Repr::Inline(inline) => Some(inline),
+            _ => None,
+        }
+    })
+    .ok()
 }
 
 /// Resolve a field of a struct through the field cache.
@@ -87,6 +143,7 @@ pub(super) fn assign_arithmetic(
     ip: usize,
     frame: &mut [Value],
     cache: &FieldCache,
+    unit: &Unit,
 ) -> Option<usize> {
     let operands = inst.get(1..)?;
     let mut reader = ByteReader::new(operands);
@@ -98,8 +155,24 @@ pub(super) fn assign_arithmetic(
         return None;
     };
 
-    assign(body.op, body.target, rhs, frame, cache)?;
+    assign(body.op, body.target, rhs, frame, cache, unit)?;
     Some(next)
+}
+
+#[cfg_attr(not(debug_assertions), inline(always))]
+fn eval(op: InstArithmeticOp, lhs: Inline, rhs: Inline) -> Option<Inline> {
+    Some(match (lhs, rhs) {
+        (Inline::Float(lhs), Inline::Float(rhs)) => {
+            Inline::Float(eval_arithmetic_f64(op, lhs, rhs))
+        }
+        (Inline::Signed(lhs), Inline::Signed(rhs)) => {
+            Inline::Signed(eval_arithmetic_i64(op, lhs, rhs)?)
+        }
+        (Inline::Unsigned(lhs), Inline::Unsigned(rhs)) => {
+            Inline::Unsigned(eval_arithmetic_u64(op, lhs, rhs)?)
+        }
+        _ => return None,
+    })
 }
 
 #[cfg_attr(not(debug_assertions), inline(always))]
@@ -109,25 +182,21 @@ fn assign(
     rhs: Inline,
     frame: &mut [Value],
     cache: &FieldCache,
+    unit: &Unit,
 ) -> Option<()> {
     match target {
         InstTarget::Address(addr) => {
             let lhs = get_inline_mut(frame, addr.as_u32())?;
 
-            *lhs = match (*lhs, rhs) {
-                (Inline::Float(lhs), Inline::Float(rhs)) => {
-                    Inline::Float(eval_arithmetic_f64(op, lhs, rhs))
-                }
-                (Inline::Signed(lhs), Inline::Signed(rhs)) => {
-                    Inline::Signed(eval_arithmetic_i64(op, lhs, rhs)?)
-                }
-                (Inline::Unsigned(lhs), Inline::Unsigned(rhs)) => {
-                    Inline::Unsigned(eval_arithmetic_u64(op, lhs, rhs)?)
-                }
-                _ => return None,
-            };
+            *lhs = eval(op, *lhs, rhs)?;
         }
         InstTarget::Field(addr, slot) => {
+            if let Repr::Any(any) = get(frame, addr.as_u32())? {
+                let mut lhs = object_field_mut(any, cache, unit, slot)?;
+                *lhs = eval(op, *lhs, rhs)?;
+                return Some(());
+            }
+
             let (data, index) = field(frame, cache, addr.as_u32(), slot)?;
 
             if !data.try_assign_arithmetic_at(index, op, rhs).ok()? {
@@ -146,8 +215,22 @@ pub(super) fn field_get(
     ip: usize,
     frame: &mut [Value],
     cache: &FieldCache,
+    unit: &Unit,
 ) -> Option<usize> {
     let ([target, slot, out], next) = read_operands(inst, ip)?;
+
+    if let Repr::Any(any) = get(frame, target)? {
+        let value = any.with_ref::<Object, _>(|object| {
+            match object_field(object, cache, unit, slot as usize)?.as_ref() {
+                Repr::Inline(value) => Some(*value),
+                _ => None,
+            }
+        });
+
+        *get_inline_mut(frame, out)? = value.ok()???;
+        return Some(next);
+    }
+
     let (data, index) = field(frame, cache, target, slot as usize)?;
 
     // The field is borrowed rather than cloned, since a clone is something which
@@ -173,6 +256,22 @@ pub(super) fn field_set(
     let Repr::Inline(value) = *get(frame, value)? else {
         return None;
     };
+
+    if let Repr::Any(any) = get(frame, target)? {
+        let mut object = any.try_borrow_mut::<Object>().ok()??;
+
+        // Setting a field which is not there adds it, so looking one up by name
+        // here would often be for nothing. The regular handler does it once.
+        let (keys, _) = object.shared_keys()?;
+        let index = cache.get(keys_ptr(keys), slot as usize)?;
+
+        let Repr::Inline(field) = object.get_at_mut(index)?.as_mut() else {
+            return None;
+        };
+
+        *field = value;
+        return Some(next);
+    }
 
     let (data, index) = field(frame, cache, target, slot as usize)?;
 

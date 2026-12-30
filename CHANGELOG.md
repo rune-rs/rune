@@ -256,6 +256,13 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Changed
 
+- Objects written with up to 16 keys, such as `#{x: 1, y: 2}`, share those keys
+  until one is added which was not there. Constructing them and accessing their
+  fields is two to three times faster. As long as they share keys they iterate in
+  the order of their keys, but the order is still not specified.
+- Consuming an `Object` with `into_iter` returns an `alloc::Result` for each entry,
+  since a shared key has to be copied. `iter`, `iter_mut`, `keys` and `values` no
+  longer return the iterators of a hash map.
 - `rune` no longer depends on `anyhow`, and its `anyhow` feature, which was
   enabled by default, is removed. Its errors are built with [`because`] instead.
   This is a breaking change. To adapt:

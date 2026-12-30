@@ -72,7 +72,7 @@ pub(crate) struct UnitBuilder {
     /// to send the collection of keys to the virtual machine.
     ///
     /// All keys are sorted with the default string sort.
-    static_object_keys: Vec<Box<[String]>>,
+    static_object_keys: Vec<Arc<[String]>>,
     /// Used to detect duplicates in the collection of static object keys.
     static_object_keys_rev: HashMap<Hash, usize>,
     /// A static string.
@@ -409,13 +409,16 @@ impl UnitBuilder {
                 )
             })?;
 
-            if *existing != current {
+            if **existing != *current {
                 return Err(compile::Error::new(
                     span,
                     ErrorKind::StaticObjectKeysHashConflict {
                         hash,
                         current,
-                        existing: existing.try_clone()?,
+                        existing: existing
+                            .iter()
+                            .try_cloned()
+                            .try_collect::<alloc::Result<Box<_>>>()??,
                     },
                 ));
             }
@@ -424,7 +427,8 @@ impl UnitBuilder {
         }
 
         let new_slot = self.static_object_keys.len();
-        self.static_object_keys.try_push(current)?;
+        self.static_object_keys
+            .try_push(Arc::try_from(Vec::from(current))?)?;
         self.static_object_keys_rev.try_insert(hash, new_slot)?;
         Ok(new_slot)
     }

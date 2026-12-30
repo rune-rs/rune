@@ -371,7 +371,8 @@ macro_rules! impl_map {
 
                 let mut output = <$ty>::with_capacity(object.len());
 
-                for (key, value) in object {
+                for entry in object {
+                    let (key, value) = entry?;
                     let key = <$key>::try_from(key)?;
                     let value = <T>::from_value(value)?;
                     output.insert(key, value);
@@ -397,7 +398,8 @@ macro_rules! impl_try_map {
 
                 let mut output = <$ty>::try_with_capacity(object.len())?;
 
-                for (key, value) in object {
+                for entry in object {
+                    let (key, value) = entry?;
                     let key = <$key>::try_from(key)?;
                     let value = <T>::from_value(value)?;
                     output.try_insert(key, value)?;

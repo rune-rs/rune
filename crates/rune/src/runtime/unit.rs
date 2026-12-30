@@ -59,7 +59,7 @@ pub struct Logic {
     /// to send the collection of keys to the virtual machine.
     ///
     /// All keys are sorted with the default string sort.
-    pub(crate) static_object_keys: Vec<Box<[String]>>,
+    pub(crate) static_object_keys: Vec<Arc<[String]>>,
     /// Drop sets.
     pub(crate) drop_sets: Vec<Arc<[Address]>>,
     /// Jump tables.
@@ -101,7 +101,7 @@ impl Unit {
         functions: hash::Map<UnitFn>,
         static_strings: Vec<Arc<StaticString>>,
         static_bytes: Vec<Vec<u8>>,
-        static_object_keys: Vec<Box<[String]>>,
+        static_object_keys: Vec<Arc<[String]>>,
         drop_sets: Vec<Arc<[Address]>>,
         jump_tables: Vec<Arc<[usize]>>,
         rtti: hash::Map<Arc<Rtti>>,
@@ -218,8 +218,8 @@ impl Unit {
 
     /// Lookup the static object keys by slot, if it exists.
     #[inline]
-    pub(crate) fn lookup_object_keys(&self, slot: usize) -> Option<&[String]> {
-        Some(self.logic.static_object_keys.get(slot)?)
+    pub(crate) fn lookup_object_keys(&self, slot: usize) -> Option<&Arc<[String]>> {
+        self.logic.static_object_keys.get(slot)
     }
 
     #[inline]

@@ -537,7 +537,8 @@ fn a_seed_decides_the_order_of_objects() -> Result<()> {
 }
 
 /// Like for maps, filling an object by iterating over another takes quadratic
-/// time if the two place their keys the same way.
+/// time if the two place their keys the same way. Objects which still have the
+/// keys they were written with are not included, since those are not hashed.
 #[test]
 fn two_objects_in_one_machine_are_ordered_differently() -> Result<()> {
     let vm = machine(OBJECTS)?;
@@ -545,11 +546,6 @@ fn two_objects_in_one_machine_are_ordered_differently() -> Result<()> {
     for vm in [another(&vm), another(&vm).with_seed(42)] {
         let mut vm = vm;
         assert_all_differ(&call::<Vec<Vec<String>>>(&mut vm, "several")?);
-
-        // There are few enough orders of a small object that two of them can be
-        // the same.
-        let literals: Vec<Vec<String>> = call(&mut vm, "literals")?;
-        assert!(literals.iter().any(|order| *order != literals[0]));
     }
 
     Ok(())
