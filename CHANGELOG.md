@@ -360,6 +360,9 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Fixed
 
+- `&&` and `||` can be used when the result is ignored, as in `ready && start();`
+  or `let _ = a || b;`. This failed to compile with "Expected need to be
+  populated".
 - `AnyObj::try_borrow_mut` returns `None` for a value which is only available by
   shared reference. It used to give out mutable access to it.
 - A script with an object whose keys are not written in alphabetical order, such

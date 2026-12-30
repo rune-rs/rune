@@ -1739,11 +1739,12 @@ enum Step<'a, 'hir> {
     /// `<lhs> && <rhs>` or `<lhs> || <rhs>`, waiting for the left-hand side.
     ///
     /// Conditional operators assemble both of their operands into the needs of
-    /// the surrounding expression, so this step owns no addresses and is
-    /// transparent when the active needs is resolved.
+    /// the surrounding expression. If that is ignored there is nowhere to read
+    /// the left-hand side from, so it is assembled into `lhs` instead.
     ConditionalLhs {
         hir: &'hir hir::ExprBinary,
         span: &'hir dyn Spanned,
+        lhs: Option<Any<'a, 'hir>>,
     },
     /// `<lhs> && <rhs>` or `<lhs> || <rhs>`, waiting for the right-hand side.
     ConditionalRhs {
@@ -1827,9 +1828,8 @@ impl<'a, 'hir> Step<'a, 'hir> {
             Step::IndexIndex { index, .. } => index,
             Step::BinaryLhs { a, .. } => a,
             Step::BinaryRhs { b, .. } => b,
-            Step::ConditionalLhs { .. } | Step::ConditionalRhs { .. } | Step::Format { .. } => {
-                return None
-            }
+            Step::ConditionalLhs { lhs, .. } => lhs.as_mut()?,
+            Step::ConditionalRhs { .. } | Step::Format { .. } => return None,
             Step::Block { needs, .. } => needs.as_mut()?,
             Step::LoopCondition { value, .. } => value,
             Step::Loop { body, .. } => body,
@@ -1877,9 +1877,11 @@ impl<'a, 'hir> Step<'a, 'hir> {
                 a.free()?;
                 b.free()
             }
-            Step::ConditionalLhs { .. } | Step::ConditionalRhs { .. } | Step::Format { .. } => {
-                Ok(())
-            }
+            Step::ConditionalLhs { lhs, .. } => match lhs {
+                Some(lhs) => lhs.free(),
+                None => Ok(()),
+            },
+            Step::ConditionalRhs { .. } | Step::Format { .. } => Ok(()),
             Step::Block { needs, .. } => match needs {
                 Some(needs) => needs.free(),
                 None => Ok(()),
@@ -2870,8 +2872,15 @@ where
                     // variable over rather than writing anything, so leaving it
                     // to the sides would have the other one write into whichever
                     // variable this one named.
-                    needs.try_alloc_output()?;
-                    descend!(Step::ConditionalLhs { hir, span }, cx.exprs.get(hir.lhs));
+                    let lhs = match needs.try_alloc_output()? {
+                        Some(..) => None,
+                        None => Some(cx.scopes.defer(span)),
+                    };
+
+                    descend!(
+                        Step::ConditionalLhs { hir, span, lhs },
+                        cx.exprs.get(hir.lhs)
+                    );
                 }
                 hir::ExprKind::Binary(hir) => {
                     // Both operands are read once the second one has been
@@ -5636,13 +5645,25 @@ where
             b.free()?;
             Asm::new(span, ())
         }
-        Step::ConditionalLhs { hir, span } => {
+        Step::ConditionalLhs { hir, span, lhs } => {
             if diverging {
+                if let Some(lhs) = lhs {
+                    lhs.free()?;
+                }
+
                 return Ok(Completed::Done(Asm::diverge(span)));
             }
 
             let end_label = cx.asm.new_label("conditional_end");
-            let addr = needs.addr()?.addr();
+
+            let addr = match &lhs {
+                Some(lhs) => lhs.addr()?.addr(),
+                None => needs.addr()?.addr(),
+            };
+
+            if let Some(lhs) = lhs {
+                lhs.free()?;
+            }
 
             let lhs = cx.exprs.get(hir.lhs);
 
