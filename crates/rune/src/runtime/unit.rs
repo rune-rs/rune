@@ -7,11 +7,13 @@
 //! portable, bounded, nonrecursive serialization.
 
 pub(crate) mod codec;
+mod error;
 mod format;
 mod storage;
 mod validate;
 
-pub use self::codec::{Endian, UnitFormatError, UnitLimits};
+pub use self::codec::{Endian, UnitLimits};
+pub use self::error::UnitFormatError;
 pub use self::storage::EncodeError;
 pub(crate) use self::storage::{BadInstruction, BadJump, Instructions};
 

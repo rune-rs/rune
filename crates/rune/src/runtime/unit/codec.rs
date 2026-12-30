@@ -6,17 +6,19 @@ mod instructions;
 mod metadata;
 
 use core::cmp::Ordering;
-use core::fmt;
 use core::mem::size_of;
 use core::num::{NonZeroU32, NonZeroUsize};
 
-use crate::alloc::{self, Vec};
+use because::Context as _;
+
+use crate::alloc::Vec;
 use crate::runtime::format::Flags;
 use crate::runtime::inst::OpCode;
 use crate::runtime::{Address, ConstLimits, Output, Type};
 use crate::Hash;
 
 pub(crate) use self::collections::{read_str, write_str};
+pub(crate) use super::error::{ErrorMessage, UnitFormatError};
 
 /// Byte order used to encode multi-byte operands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,107 +60,6 @@ impl Endian {
         match self {
             Self::Little => Self::Big,
             Self::Big => Self::Little,
-        }
-    }
-}
-
-/// Error raised when encoding or decoding a [`Unit`][super::Unit].
-#[derive(Debug)]
-pub struct UnitFormatError {
-    kind: ErrorKind,
-}
-
-#[derive(Debug)]
-enum ErrorKind {
-    Invalid { reason: &'static str },
-    Truncated,
-    Limit { reason: &'static str },
-    Alloc { error: alloc::Error },
-}
-
-impl UnitFormatError {
-    #[inline]
-    pub(crate) const fn invalid(reason: &'static str) -> Self {
-        Self {
-            kind: ErrorKind::Invalid { reason },
-        }
-    }
-
-    #[inline]
-    pub(crate) const fn truncated() -> Self {
-        Self {
-            kind: ErrorKind::Truncated,
-        }
-    }
-
-    #[inline]
-    pub(crate) const fn limit(reason: &'static str) -> Self {
-        Self {
-            kind: ErrorKind::Limit { reason },
-        }
-    }
-
-    /// Returns `true` if the payload or structure was invalid.
-    #[inline]
-    pub fn is_invalid(&self) -> bool {
-        matches!(self.kind, ErrorKind::Invalid { .. })
-    }
-
-    /// Returns `true` if the input ended unexpectedly.
-    #[inline]
-    pub fn is_truncated(&self) -> bool {
-        matches!(self.kind, ErrorKind::Truncated)
-    }
-
-    /// Returns `true` if a configured limit or integer bound was exceeded.
-    #[inline]
-    pub fn is_limit(&self) -> bool {
-        matches!(self.kind, ErrorKind::Limit { .. })
-    }
-
-    /// Returns `true` if memory allocation failed.
-    #[inline]
-    pub fn is_alloc(&self) -> bool {
-        matches!(self.kind, ErrorKind::Alloc { .. })
-    }
-}
-
-impl From<alloc::Error> for UnitFormatError {
-    #[inline]
-    fn from(error: alloc::Error) -> Self {
-        Self {
-            kind: ErrorKind::Alloc { error },
-        }
-    }
-}
-
-impl From<alloc::alloc::AllocError> for UnitFormatError {
-    #[inline]
-    fn from(error: alloc::alloc::AllocError) -> Self {
-        Self {
-            kind: ErrorKind::Alloc {
-                error: error.into(),
-            },
-        }
-    }
-}
-
-impl fmt::Display for UnitFormatError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.kind {
-            ErrorKind::Invalid { reason } => write!(f, "Invalid unit format: {reason}"),
-            ErrorKind::Truncated => f.write_str("Truncated unit format"),
-            ErrorKind::Limit { reason } => write!(f, "Unit limit exceeded: {reason}"),
-            ErrorKind::Alloc { error } => error.fmt(f),
-        }
-    }
-}
-
-impl core::error::Error for UnitFormatError {
-    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
-        match &self.kind {
-            ErrorKind::Alloc { error } => Some(error),
-            _ => None,
         }
     }
 }
@@ -288,7 +189,7 @@ impl MemoryBudget {
         self.remaining = self
             .remaining
             .checked_sub(bytes)
-            .ok_or_else(|| UnitFormatError::limit("memory budget exceeded"))?;
+            .context(ErrorMessage::MemoryBudgetExceeded)?;
         Ok(())
     }
 
@@ -296,7 +197,7 @@ impl MemoryBudget {
     pub(crate) fn charge_array<T>(&mut self, count: usize) -> Result<(), UnitFormatError> {
         let bytes = count
             .checked_mul(size_of::<T>())
-            .ok_or_else(|| UnitFormatError::limit("allocation size overflow"))?;
+            .context(ErrorMessage::AllocationSizeOverflow)?;
         self.charge(bytes)
     }
 }
@@ -378,21 +279,15 @@ impl<'a> ByteReader<'a> {
     #[inline(always)]
     pub(crate) fn read_opcode(&mut self) -> Result<OpCode, UnitFormatError> {
         let byte = u8::decode_fixed(self)?;
-        OpCode::from_u8(byte).ok_or_else(|| UnitFormatError::invalid("invalid opcode"))
+        OpCode::from_u8(byte).context(ErrorMessage::InvalidOpcode(byte))
     }
 }
 
 impl<'a> ReadBytes<'a> for ByteReader<'a> {
     #[inline(always)]
     fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], UnitFormatError> {
-        let head = self
-            .bytes
-            .get(..len)
-            .ok_or_else(UnitFormatError::truncated)?;
-        self.bytes = self
-            .bytes
-            .get(len..)
-            .ok_or_else(UnitFormatError::truncated)?;
+        let head = self.bytes.get(..len).context(ErrorMessage::Truncated)?;
+        self.bytes = self.bytes.get(len..).context(ErrorMessage::Truncated)?;
         Ok(head)
     }
 }
@@ -424,14 +319,8 @@ impl<'a> EndianReader<'a> {
 impl<'a> ReadBytes<'a> for EndianReader<'a> {
     #[inline]
     fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], UnitFormatError> {
-        let head = self
-            .bytes
-            .get(..len)
-            .ok_or_else(UnitFormatError::truncated)?;
-        self.bytes = self
-            .bytes
-            .get(len..)
-            .ok_or_else(UnitFormatError::truncated)?;
+        let head = self.bytes.get(..len).context(ErrorMessage::Truncated)?;
+        self.bytes = self.bytes.get(len..).context(ErrorMessage::Truncated)?;
         Ok(head)
     }
 
@@ -518,7 +407,7 @@ impl<'a> Encoder<'a> {
     #[inline]
     pub(crate) fn write_count(&mut self, count: usize) -> Result<(), UnitFormatError> {
         if count > self.limits.max_items {
-            return Err(UnitFormatError::limit("collection exceeds max_items"));
+            return Err(ErrorMessage::CollectionExceedsMaxItems.into());
         }
 
         self.marks.max_items = self.marks.max_items.max(count);
@@ -539,7 +428,7 @@ impl WriteBytes for Encoder<'_> {
             .len
             .checked_add(bytes.len())
             .filter(|n| *n <= self.limits.max_bytes)
-            .ok_or_else(|| UnitFormatError::limit("container exceeds max_bytes"))?;
+            .context(ErrorMessage::ContainerExceedsMaxBytes)?;
 
         if let EncoderSink::Write { bytes: out } = &mut self.sink {
             out.try_extend_from_slice(bytes)?;
@@ -601,12 +490,12 @@ impl<'a> Decoder<'a> {
         let count = usize::decode(self)?;
 
         if count > self.limits.max_items {
-            return Err(UnitFormatError::limit("collection exceeds max_items"));
+            return Err(ErrorMessage::CollectionExceedsMaxItems.into());
         }
 
         // Every encoded element consumes at least one byte.
         if count > self.reader.remaining() {
-            return Err(UnitFormatError::truncated());
+            return Err(ErrorMessage::Truncated.into());
         }
 
         Ok(count)
@@ -680,9 +569,8 @@ macro_rules! fixed_int {
                     R: ReadBytes<'a>,
                 {
                     let bytes = reader.read_bytes(size_of::<Self>())?;
-                    let array: [u8; size_of::<Self>()] = bytes
-                        .try_into()
-                        .map_err(|_| UnitFormatError::truncated())?;
+                    let array: [u8; size_of::<Self>()] =
+                        bytes.try_into().map_err(|_| ErrorMessage::Truncated)?;
 
                     Ok(match reader.endian() {
                         Endian::Little => Self::from_le_bytes(array),
@@ -766,11 +654,7 @@ macro_rules! fixed_enum {
                     $(
                         $tag => Ok(Self::$variant $( ( $( { let _ = stringify!($tup); FixedDecode::decode_fixed(reader)? } ),* ) )? $( { $( $field: FixedDecode::decode_fixed(reader)? ),* } )?),
                     )*
-                    _ => Err(UnitFormatError::invalid(concat!(
-                        "invalid ",
-                        stringify!($ty),
-                        " tag"
-                    ))),
+                    other => Err($crate::runtime::unit::codec::ErrorMessage::InvalidEnumTag(other).into()),
                 }
             }
         }
@@ -833,11 +717,7 @@ macro_rules! codec_enum {
                     $(
                         $tag => Ok(Self::$variant $( ( $( { let _ = stringify!($tup); Decode::decode(decoder)? } ),* ) )? $( { $( $field: Decode::decode(decoder)? ),* } )?),
                     )*
-                    _ => Err(UnitFormatError::invalid(concat!(
-                        "invalid ",
-                        stringify!($ty),
-                        " tag"
-                    ))),
+                    other => Err($crate::runtime::unit::codec::ErrorMessage::InvalidEnumTag(other).into()),
                 }
             }
         }
@@ -891,10 +771,7 @@ impl FixedDecode for u8 {
         R: ReadBytes<'a>,
     {
         let bytes = reader.read_bytes(1)?;
-        bytes
-            .first()
-            .copied()
-            .ok_or_else(UnitFormatError::truncated)
+        bytes.first().copied().context(ErrorMessage::Truncated)
     }
 }
 
@@ -904,8 +781,7 @@ impl FixedEncode for usize {
     where
         W: WriteBytes,
     {
-        let value = u32::try_from(*self)
-            .map_err(|_| UnitFormatError::limit("integer exceeds u32 range"))?;
+        let value = u32::try_from(*self).context(ErrorMessage::IntegerExceedsU32)?;
         value.encode_fixed(writer)
     }
 
@@ -922,7 +798,7 @@ impl FixedDecode for usize {
         R: ReadBytes<'a>,
     {
         let value = u32::decode_fixed(reader)?;
-        usize::try_from(value).map_err(|_| UnitFormatError::limit("integer exceeds platform usize"))
+        usize::try_from(value).context(ErrorMessage::IntegerExceedsUsize)
     }
 }
 
@@ -950,7 +826,7 @@ impl FixedDecode for bool {
         match u8::decode_fixed(reader)? {
             0 => Ok(false),
             1 => Ok(true),
-            _ => Err(UnitFormatError::invalid("invalid boolean byte")),
+            other => Err(ErrorMessage::InvalidBool(other).into()),
         }
     }
 }
@@ -977,7 +853,7 @@ impl FixedDecode for char {
         R: ReadBytes<'a>,
     {
         let scalar = u32::decode_fixed(reader)?;
-        char::from_u32(scalar).ok_or_else(|| UnitFormatError::invalid("invalid char scalar"))
+        char::from_u32(scalar).context(ErrorMessage::InvalidChar(scalar))
     }
 }
 
@@ -1204,9 +1080,8 @@ impl FixedDecode for Output {
             return Ok(Output::discard());
         }
 
-        let offset = usize::try_from(raw)
-            .map_err(|_| UnitFormatError::limit("output offset exceeds platform usize"))?;
-        Output::try_keep(offset).ok_or_else(|| UnitFormatError::invalid("invalid output offset"))
+        let offset = usize::try_from(raw).context(ErrorMessage::IntegerExceedsUsize)?;
+        Output::try_keep(offset).context(ErrorMessage::InvalidOutputOffset)
     }
 }
 
@@ -1231,8 +1106,7 @@ impl FixedDecode for NonZeroU32 {
     where
         R: ReadBytes<'a>,
     {
-        Self::new(u32::decode_fixed(reader)?)
-            .ok_or_else(|| UnitFormatError::invalid("zero value for NonZeroU32"))
+        Self::new(u32::decode_fixed(reader)?).context(ErrorMessage::ZeroNonZeroValue)
     }
 }
 
@@ -1257,8 +1131,7 @@ impl FixedDecode for NonZeroUsize {
     where
         R: ReadBytes<'a>,
     {
-        Self::new(usize::decode_fixed(reader)?)
-            .ok_or_else(|| UnitFormatError::invalid("zero value for NonZeroUsize"))
+        Self::new(usize::decode_fixed(reader)?).context(ErrorMessage::ZeroNonZeroValue)
     }
 }
 
@@ -1292,7 +1165,7 @@ impl FixedDecode for Ordering {
             0 => Ok(Self::Less),
             1 => Ok(Self::Equal),
             2 => Ok(Self::Greater),
-            _ => Err(UnitFormatError::invalid("invalid Ordering tag")),
+            other => Err(ErrorMessage::InvalidOrdering(other).into()),
         }
     }
 }
@@ -1319,7 +1192,7 @@ impl FixedDecode for Flags {
         R: ReadBytes<'a>,
     {
         let bits = u32::decode_fixed(reader)?;
-        Self::from_bits(bits).ok_or_else(|| UnitFormatError::invalid("unknown format flags"))
+        Self::from_bits(bits).context(ErrorMessage::UnknownFormatFlags(bits))
     }
 }
 
@@ -1345,6 +1218,6 @@ impl FixedDecode for OpCode {
         R: ReadBytes<'a>,
     {
         let byte = u8::decode_fixed(reader)?;
-        Self::from_u8(byte).ok_or_else(|| UnitFormatError::invalid("invalid opcode"))
+        Self::from_u8(byte).context(ErrorMessage::InvalidOpcode(byte))
     }
 }
