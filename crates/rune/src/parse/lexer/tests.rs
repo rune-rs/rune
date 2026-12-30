@@ -605,9 +605,9 @@ fn test_literals() {
     };
 
     test_lexer! {
-        "b'\\\\''",
+        r"b'\\'",
         ast::Token {
-            span: span!(0, 6),
+            span: span!(0, 5),
             kind: ast::Kind::Byte(ast::CopySource::Text(SourceId::EMPTY)),
         },
     };

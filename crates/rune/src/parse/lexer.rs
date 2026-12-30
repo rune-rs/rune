@@ -787,7 +787,6 @@ impl<'a> Lexer<'a> {
                         }
                         ('b', '\'') => {
                             self.iter.next();
-                            self.iter.next();
                             return self.next_lit_byte(start);
                         }
                         ('b', '"') => {

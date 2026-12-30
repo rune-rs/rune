@@ -7,7 +7,8 @@ fn ast_parse() {
     rt::<ast::LitByte>("b'\\0'");
     rt::<ast::LitByte>("b'\\n'");
     rt::<ast::LitByte>("b'\\r'");
-    rt::<ast::LitByte>("b'\\\\''");
+    rt::<ast::LitByte>("b'\\\\'");
+    rt::<ast::LitByte>("b'\\''");
 }
 
 /// A byte literal.

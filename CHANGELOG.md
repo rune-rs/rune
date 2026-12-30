@@ -360,6 +360,10 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Fixed
 
+- The byte literals `b'\\'` and `b'\''` can be used, like the character
+  literals `'\\'` and `'\''`. The lexer skipped the first character of a byte
+  literal, so both failed to compile. `b'''` used to be accepted as `b'\''` and
+  is now an error.
 - `&&` and `||` can be used when the result is ignored, as in `ready && start();`
   or `let _ = a || b;`. This failed to compile with "Expected need to be
   populated".
