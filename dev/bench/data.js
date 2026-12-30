@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798524252665,
+  "lastUpdate": 1798607156604,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -38301,6 +38301,154 @@ window.BENCHMARK_DATA = {
             "name": "external_functions",
             "value": 638,
             "range": "± 13",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "451baec3ba9838bc42508404ba796141ed45e4bc",
+          "message": "Use explicit jump tables for Select instructions",
+          "timestamp": "2026-12-30T01:12:41Z",
+          "url": "https://github.com/rune-rs/rune/commit/451baec3ba9838bc42508404ba796141ed45e4bc"
+        },
+        "date": 1798607155284,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 9593775,
+            "range": "± 167403",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 5308029,
+            "range": "± 115139",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 855,
+            "range": "± 16",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1656,
+            "range": "± 23",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 196766,
+            "range": "± 2606",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1155879,
+            "range": "± 20766",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 312800347,
+            "range": "± 1387725",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 279107147,
+            "range": "± 2419448",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 12553894,
+            "range": "± 111241",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 38530679,
+            "range": "± 323862",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 689550,
+            "range": "± 6625",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 7399785,
+            "range": "± 60460",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 39042509,
+            "range": "± 287764",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 6316356,
+            "range": "± 49219",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 248758,
+            "range": "± 2381",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 2752920,
+            "range": "± 23580",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 620,
+            "range": "± 5",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_encode_with_debug",
+            "value": 8440,
+            "range": "± 101",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_with_debug",
+            "value": 10284,
+            "range": "± 111",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_foreign_endian",
+            "value": 11422,
+            "range": "± 128",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_without_debug",
+            "value": 5205,
+            "range": "± 100",
             "unit": "ns/iter"
           }
         ]
