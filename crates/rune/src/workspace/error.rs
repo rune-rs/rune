@@ -189,7 +189,7 @@ impl fmt::Display for WorkspaceErrorKind {
             WorkspaceErrorKind::ExpectedArray => write!(f, "Expected array"),
             WorkspaceErrorKind::MissingManifestPath => write!(
                 f,
-                "Element `[workspace]` can only be used in manifests with a valid path"
+                "Elements `[dependencies]` and `[workspace]` can only be used in manifests with a valid path"
             ),
             WorkspaceErrorKind::ExpectedTable => write!(f, "Expected table"),
             WorkspaceErrorKind::UnsupportedKey { key } => write!(f, "Key `{key}` not supported",),

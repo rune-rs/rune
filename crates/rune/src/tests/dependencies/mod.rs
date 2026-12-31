@@ -25,6 +25,10 @@ fn load(name: &str) -> (Manifest, Vec<String>) {
 
 fn load_with(name: &str, source_loader: &mut dyn SourceLoader) -> (Manifest, Vec<String>) {
     let source = Source::from_path(fixture(name).join(MANIFEST_FILE)).unwrap();
+    load_source(source, source_loader)
+}
+
+fn load_source(source: Source, source_loader: &mut dyn SourceLoader) -> (Manifest, Vec<String>) {
     let mut sources = Sources::new();
     let id = sources.insert(source).unwrap();
 
@@ -51,6 +55,31 @@ fn load_with(name: &str, source_loader: &mut dyn SourceLoader) -> (Manifest, Vec
         .collect();
 
     (manifest, messages)
+}
+
+/// Dependencies and members are found relative to the directory of the
+/// manifest, so nothing is loaded for a manifest which is not in one.
+#[test]
+fn a_manifest_without_a_path_loads_no_other_manifest() {
+    struct NoLoader;
+
+    impl SourceLoader for NoLoader {
+        fn load(&mut self, _: Span, path: &Path) -> Result<Source, WorkspaceError> {
+            panic!("Unexpected load of {}", path.display())
+        }
+    }
+
+    for section in [
+        "[dependencies]\nlib = { path = \"lib\" }",
+        "[workspace]\nmembers = [\"lib\"]",
+    ] {
+        let manifest = format!("[package]\nname = \"app\"\nversion = \"0.0.0\"\n\n{section}\n");
+        let (_, messages) = load_source(Source::memory(manifest).unwrap(), &mut NoLoader);
+        assert!(
+            messages[0].ends_with("can only be used in manifests with a valid path"),
+            "{section}: {messages:?}"
+        );
+    }
 }
 
 fn canonical(path: impl AsRef<Path>) -> PathBuf {

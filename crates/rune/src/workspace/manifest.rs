@@ -367,6 +367,8 @@ impl<'a> Loader<'a> {
         source_loader: &'a mut dyn SourceLoader,
         manifest: &'a mut Manifest,
     ) -> Self {
+        // Only used to load dependencies and members, and `load_manifest` reports
+        // `MissingManifestPath` for those if the manifest has no path.
         let root = sources
             .get(id)
             .and_then(|source| source.path()?.parent())
