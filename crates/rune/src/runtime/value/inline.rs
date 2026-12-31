@@ -77,6 +77,8 @@ impl Inline {
             (Inline::Bool(a), Inline::Bool(b)) => Ok(*a == *b),
             (Inline::Char(a), Inline::Char(b)) => Ok(*a == *b),
             (Inline::Signed(a), Inline::Signed(b)) => Ok(*a == *b),
+            (Inline::Signed(a), Inline::Unsigned(b)) => Ok(cmp_mixed(*a, *b).is_eq()),
+            (Inline::Unsigned(a), Inline::Signed(b)) => Ok(cmp_mixed(*b, *a).is_eq()),
             (Inline::Signed(a), rhs) => Ok(*a == rhs.as_integer::<i64>()?),
             (Inline::Unsigned(a), Inline::Unsigned(b)) => Ok(*a == *b),
             (Inline::Unsigned(a), rhs) => Ok(*a == rhs.as_integer::<u64>()?),
@@ -102,6 +104,8 @@ impl Inline {
             (Inline::Char(a), Inline::Char(b)) => Ok(*a == *b),
             (Inline::Unsigned(a), Inline::Unsigned(b)) => Ok(*a == *b),
             (Inline::Signed(a), Inline::Signed(b)) => Ok(*a == *b),
+            (Inline::Signed(a), Inline::Unsigned(b)) => Ok(cmp_mixed(*a, *b).is_eq()),
+            (Inline::Unsigned(a), Inline::Signed(b)) => Ok(cmp_mixed(*b, *a).is_eq()),
             (Inline::Float(a), Inline::Float(b)) => {
                 let Some(ordering) = a.partial_cmp(b) else {
                     return Err(RuntimeError::new(VmErrorKind::IllegalFloatComparison {
@@ -130,6 +134,10 @@ impl Inline {
             (Inline::Bool(lhs), Inline::Bool(rhs)) => Ok(lhs.partial_cmp(rhs)),
             (Inline::Char(lhs), Inline::Char(rhs)) => Ok(lhs.partial_cmp(rhs)),
             (Inline::Unsigned(lhs), Inline::Unsigned(rhs)) => Ok(lhs.partial_cmp(rhs)),
+            (Inline::Signed(lhs), Inline::Unsigned(rhs)) => Ok(Some(cmp_mixed(*lhs, *rhs))),
+            (Inline::Unsigned(lhs), Inline::Signed(rhs)) => {
+                Ok(Some(cmp_mixed(*rhs, *lhs).reverse()))
+            }
             (Inline::Unsigned(lhs), rhs) => {
                 let rhs = rhs.as_integer::<u64>()?;
                 Ok(lhs.partial_cmp(&rhs))
@@ -161,6 +169,8 @@ impl Inline {
             (Inline::Char(a), Inline::Char(b)) => Ok(a.cmp(b)),
             (Inline::Unsigned(a), Inline::Unsigned(b)) => Ok(a.cmp(b)),
             (Inline::Signed(a), Inline::Signed(b)) => Ok(a.cmp(b)),
+            (Inline::Signed(a), Inline::Unsigned(b)) => Ok(cmp_mixed(*a, *b)),
+            (Inline::Unsigned(a), Inline::Signed(b)) => Ok(cmp_mixed(*b, *a).reverse()),
             (Inline::Float(a), Inline::Float(b)) => {
                 let Some(ordering) = a.partial_cmp(b) else {
                     return Err(RuntimeError::new(VmErrorKind::IllegalFloatComparison {
@@ -267,5 +277,16 @@ impl Inline {
             Inline::Ordering(..) => Ordering::HASH,
             Inline::Hash(..) => Hash::HASH,
         }
+    }
+}
+
+/// Compare a signed and an unsigned integer by their value.
+///
+/// Two which are equal also have the same hash, since both are hashed as the
+/// same 64 bits.
+fn cmp_mixed(a: i64, b: u64) -> Ordering {
+    match u64::try_from(a) {
+        Ok(a) => a.cmp(&b),
+        Err(..) => Ordering::Less,
     }
 }

@@ -199,7 +199,13 @@ impl<'de> de::Visitor<'de> for VmVisitor {
     where
         E: de::Error,
     {
-        Ok(Value::from(v as i64))
+        match i64::try_from(v) {
+            Ok(v) => Ok(Value::from(v)),
+            Err(..) => match u64::try_from(v) {
+                Ok(v) => Ok(Value::from(v)),
+                Err(..) => Err(E::custom("integer out of range")),
+            },
+        }
     }
 
     #[inline]
@@ -231,7 +237,11 @@ impl<'de> de::Visitor<'de> for VmVisitor {
     where
         E: de::Error,
     {
-        Ok(Value::from(v as i64))
+        // Integers are signed unless they only fit in an unsigned one.
+        match i64::try_from(v) {
+            Ok(v) => Ok(Value::from(v)),
+            Err(..) => Ok(Value::from(v)),
+        }
     }
 
     #[inline]
@@ -239,7 +249,10 @@ impl<'de> de::Visitor<'de> for VmVisitor {
     where
         E: de::Error,
     {
-        Ok(Value::from(v as i64))
+        match u64::try_from(v) {
+            Ok(v) => self.visit_u64(v),
+            Err(..) => Err(E::custom("integer out of range")),
+        }
     }
 
     #[inline]
