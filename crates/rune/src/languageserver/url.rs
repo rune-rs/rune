@@ -19,13 +19,18 @@ const PATH: &AsciiSet = &FRAGMENT.add(b'#').add(b'?').add(b'{').add(b'}');
 const PATH_SEGMENT: &AsciiSet = &PATH.add(b'/').add(b'%');
 
 /// Convert a file path into a URL.
+///
+/// Parent directory components are resolved, so that a file has the same URL
+/// as the client gives it.
 pub(super) fn from_file_path<P>(path: P) -> Result<Uri>
 where
     P: AsRef<Path>,
 {
     let mut buf = "file://".try_to_owned()?;
     path_to_file_url_segments(path.as_ref(), &mut buf)?;
-    buf.parse()
+    url::Url::parse(&buf)?
+        .as_str()
+        .parse()
         .map_err(Source::Uri)
         .context(Message::ParsingUri)
 }

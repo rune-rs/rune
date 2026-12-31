@@ -80,7 +80,11 @@ fn a_dependency_brings_its_declarations_and_those_it_depends_on() {
     names.sort();
     assert_eq!(names, ["base", "host"]);
 
-    let mut declarations = package.declarations.iter().cloned().collect::<Vec<_>>();
+    let mut declarations = package
+        .declarations
+        .iter()
+        .map(canonical)
+        .collect::<Vec<_>>();
     declarations.sort();
 
     let mut expected = [
@@ -93,7 +97,7 @@ fn a_dependency_brings_its_declarations_and_those_it_depends_on() {
 }
 
 /// The dependencies of a dependency are found from the path it was reached by.
-/// Its canonical path is of no use for that, since `..` does not resolve when
+/// A canonical path is of no use for that, since `..` does not resolve when
 /// joined to one on Windows.
 #[test]
 fn a_nested_dependency_is_not_loaded_through_a_canonical_path() {
@@ -169,8 +173,40 @@ fn what_a_dependency_declares_resolves() {
     assert!(!messages.is_empty());
 }
 
+/// Packages are told apart by where they are in the workspace, so members in
+/// different directories can name different packages with the same path.
+#[test]
+fn members_are_relative_to_the_workspace() {
+    let (manifest, messages) = load("members");
+    assert_eq!(messages, Vec::<String>::new());
+
+    let mut found = manifest
+        .packages
+        .iter()
+        .flat_map(|p| {
+            p.declarations
+                .iter()
+                .map(|d| (p.name.as_str(), canonical(d)))
+        })
+        .collect::<Vec<_>>();
+    found.sort();
+
+    assert_eq!(
+        found,
+        [
+            ("a", canonical(fixture("members/lib/lib.d.rn"))),
+            ("b", canonical(fixture("members/nested/lib/lib.d.rn"))),
+            (
+                "nested-lib",
+                canonical(fixture("members/nested/lib/lib.d.rn"))
+            ),
+        ]
+    );
+}
+
 /// Two packages which depend on each other are reported rather than loaded
-/// forever.
+/// forever. The outermost one is only recognized once it is reached through the
+/// other, since its path does not say what its directory is called.
 #[test]
 fn a_dependency_cycle_is_a_diagnostic() {
     let (manifest, messages) = load("cycle-a");
@@ -178,7 +214,7 @@ fn a_dependency_cycle_is_a_diagnostic() {
     assert!(
         messages
             .iter()
-            .any(|m| m.contains("Dependency `a` depends on a package which depends on it")),
+            .any(|m| m.contains("Dependency `b` depends on a package which depends on it")),
         "{messages:?}"
     );
 
@@ -215,10 +251,12 @@ fn only_path_dependencies_are_supported() {
         .map(|d| d.name.as_str())
         .collect::<Vec<_>>();
     assert_eq!(names, ["extra"]);
-    assert_eq!(
-        &package.declarations[..],
-        [canonical(fixture("base/rune/base.d.rn"))]
-    );
+    let declarations = package
+        .declarations
+        .iter()
+        .map(canonical)
+        .collect::<Vec<_>>();
+    assert_eq!(declarations, [canonical(fixture("base/rune/base.d.rn"))]);
 }
 
 /// A package's own declaration sources are compiled beside its entry points
