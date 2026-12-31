@@ -5,8 +5,11 @@ prelude!();
 
 use std::path::{Path, PathBuf};
 
+use crate::ast::Span;
 use crate::diagnostics::{Diagnostic, FatalDiagnosticKind};
-use crate::workspace::{self, FileSourceLoader, Manifest, ManifestLoader, MANIFEST_FILE};
+use crate::workspace::{
+    self, FileSourceLoader, Manifest, ManifestLoader, SourceLoader, WorkspaceError, MANIFEST_FILE,
+};
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -17,19 +20,22 @@ fn fixture(name: &str) -> PathBuf {
 /// Load the manifest of the fixture package `name`, along with the messages of
 /// whatever it reported.
 fn load(name: &str) -> (Manifest, Vec<String>) {
+    load_with(name, &mut FileSourceLoader::new())
+}
+
+fn load_with(name: &str, source_loader: &mut dyn SourceLoader) -> (Manifest, Vec<String>) {
     let source = Source::from_path(fixture(name).join(MANIFEST_FILE)).unwrap();
     let mut sources = Sources::new();
     let id = sources.insert(source).unwrap();
 
     let mut diagnostics = workspace::Diagnostics::default();
-    let mut source_loader = FileSourceLoader::new();
     let mut manifest = Manifest::default();
 
     ManifestLoader::new(
         id,
         &mut sources,
         &mut diagnostics,
-        &mut source_loader,
+        source_loader,
         &mut manifest,
     )
     .load_manifest()
@@ -84,6 +90,32 @@ fn a_dependency_brings_its_declarations_and_those_it_depends_on() {
     expected.sort();
 
     assert_eq!(declarations, expected);
+}
+
+/// The dependencies of a dependency are found from the path it was reached by.
+/// Its canonical path is of no use for that, since `..` does not resolve when
+/// joined to one on Windows.
+#[test]
+fn a_nested_dependency_is_not_loaded_through_a_canonical_path() {
+    struct Recorder(FileSourceLoader, Vec<PathBuf>);
+
+    impl SourceLoader for Recorder {
+        fn load(&mut self, span: Span, path: &Path) -> Result<Source, WorkspaceError> {
+            self.1.push(path.to_path_buf());
+            self.0.load(span, path)
+        }
+    }
+
+    let mut loader = Recorder(FileSourceLoader::new(), Vec::new());
+    let (_, messages) = load_with("app", &mut loader);
+    assert_eq!(messages, Vec::<String>::new());
+
+    let app = fixture("app");
+    assert_eq!(loader.1.len(), 2, "{:?}", loader.1);
+
+    for path in &loader.1 {
+        assert!(path.starts_with(&app), "{path:?}");
+    }
 }
 
 /// Compile the entry point of the `app` fixture, with or without the
