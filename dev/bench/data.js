@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798607156604,
+  "lastUpdate": 1798693677237,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -38449,6 +38449,160 @@ window.BENCHMARK_DATA = {
             "name": "unit_encoding_decode_without_debug",
             "value": 5205,
             "range": "± 100",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "udoprog@tedro.se"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "4e09e7f342e6e4733b9401946e2eac6325c7db81",
+          "message": "Share the keys of objects between the ones made by the same code\n\nAn object used to be a hash map from the start, so constructing one copied and\nhashed every key it was written with, and accessing a field hashed its name.\n\nLet objects written with up to 16 keys refer to the keys in the unit instead,\nand hold only the values. The position of a field is then remembered in the\nfield cache, just like for structs. The keys are reference counted and never\nchange, so an object can outlive its unit, and turns into a hash map once a key\nis added which is not one of them.\n\nThe n-body benchmark runs more than twice as fast with objects.",
+          "timestamp": "2026-12-30T16:46:22Z",
+          "url": "https://github.com/rune-rs/rune/commit/4e09e7f342e6e4733b9401946e2eac6325c7db81"
+        },
+        "date": 1798693676354,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 9801256,
+            "range": "± 121645",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 3856229,
+            "range": "± 29777",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 878,
+            "range": "± 60",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 962,
+            "range": "± 12",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 92323,
+            "range": "± 563",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 931662,
+            "range": "± 4268",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 230278685,
+            "range": "± 1530320",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 255720431,
+            "range": "± 2109636",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 7275751,
+            "range": "± 57193",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 63557433,
+            "range": "± 2833375",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 450181,
+            "range": "± 2417",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 4834945,
+            "range": "± 35731",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 25639950,
+            "range": "± 238181",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 4179283,
+            "range": "± 21961",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 137870,
+            "range": "± 654",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 1540823,
+            "range": "± 94955",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "nbody_1000",
+            "value": 2595556,
+            "range": "± 19104",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 512,
+            "range": "± 5",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_encode_with_debug",
+            "value": 6631,
+            "range": "± 41",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_with_debug",
+            "value": 8037,
+            "range": "± 36",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_foreign_endian",
+            "value": 8914,
+            "range": "± 152",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_without_debug",
+            "value": 4207,
+            "range": "± 17",
             "unit": "ns/iter"
           }
         ]
