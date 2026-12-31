@@ -1,5 +1,28 @@
 use super::Code;
 
+/// The path of a file in a directory which does not have to exist. It has a
+/// drive on Windows, since a path without one is not absolute there.
+macro_rules! tmp_path {
+    ($path:literal) => {
+        if cfg!(windows) {
+            concat!("c:/tmp/", $path)
+        } else {
+            concat!("/tmp/", $path)
+        }
+    };
+}
+
+/// The URI of what [`tmp_path!`] names, written the way the server writes it.
+macro_rules! tmp_uri {
+    ($path:literal) => {
+        if cfg!(windows) {
+            concat!("file:///c%3A/tmp/", $path)
+        } else {
+            concat!("file:///tmp/", $path)
+        }
+    };
+}
+
 #[test]
 fn test_code() {
     let code: Code = serde_json::from_str("-1").unwrap();
@@ -224,18 +247,18 @@ fn a_path_survives_being_made_into_a_url() {
     use std::path::{Path, PathBuf};
 
     for path in [
-        "/tmp/plain.rn",
-        "/tmp/with a space.rn",
-        "/tmp/with#hash.rn",
-        "/tmp/with%percent.rn",
-        "/tmp/with?question.rn",
-        "/tmp/with'quote.rn",
-        "/tmp/with\"quote.rn",
-        "/tmp/\u{e5}\u{e4}\u{f6}.rn",
-        "/tmp/\u{1F600}.rn",
-        "/tmp/with{brace}.rn",
-        "/tmp/with backtick`.rn",
-        "/tmp/a/b/c.rn",
+        tmp_path!("plain.rn"),
+        tmp_path!("with a space.rn"),
+        tmp_path!("with#hash.rn"),
+        tmp_path!("with%percent.rn"),
+        tmp_path!("with?question.rn"),
+        tmp_path!("with'quote.rn"),
+        tmp_path!("with\"quote.rn"),
+        tmp_path!("\u{e5}\u{e4}\u{f6}.rn"),
+        tmp_path!("\u{1F600}.rn"),
+        tmp_path!("with{brace}.rn"),
+        tmp_path!("with backtick`.rn"),
+        tmp_path!("a/b/c.rn"),
     ] {
         let url = super::url::from_file_path(path).expect("Should become a url");
 
@@ -305,7 +328,7 @@ impl Session {
             serde_json::json!({
                 "capabilities": {},
                 "processId": null,
-                "rootUri": "file:///tmp/rune-languageserver-no-manifest-here",
+                "rootUri": tmp_uri!("rune-languageserver-no-manifest-here"),
             }),
         );
 
@@ -556,7 +579,7 @@ fn notifications<'a>(
 /// a client which is a keystroke ahead of us.
 #[test]
 fn a_request_which_fails_does_not_stop_the_server() {
-    let uri = "file:///tmp/does-not-stop.rn";
+    let uri = tmp_uri!("does-not-stop.rn");
 
     let mut s = Session::new();
     s.open(uri, "let a = 1;\n");
@@ -607,7 +630,7 @@ fn a_request_which_fails_does_not_stop_the_server() {
 /// What a document says is reported back as diagnostics.
 #[test]
 fn a_document_is_diagnosed_when_it_is_opened() {
-    let uri = "file:///tmp/diagnosed.rn";
+    let uri = tmp_uri!("diagnosed.rn");
 
     let mut s = Session::new();
     s.open(uri, "pub fn main() { let a = 1 }\n");
@@ -643,7 +666,7 @@ fn a_document_is_diagnosed_when_it_is_opened() {
 /// diagnostic which does not match what the client thinks the file says.
 #[test]
 fn an_edit_is_reflected_in_what_is_reported() {
-    let uri = "file:///tmp/edited.rn";
+    let uri = tmp_uri!("edited.rn");
 
     let mut s = Session::new();
     s.open(uri, "pub fn main() { let a = 1 }\n");
@@ -687,7 +710,7 @@ fn an_edit_is_reflected_in_what_is_reported() {
 /// What is offered for a partial name.
 #[test]
 fn a_completion_offers_what_the_prefix_names() {
-    let uri = "file:///tmp/completed.rn";
+    let uri = tmp_uri!("completed.rn");
 
     let mut s = Session::new();
     s.open(uri, "pub fn main() { let v = []; v.ins }\n");
@@ -723,7 +746,7 @@ fn a_completion_offers_what_the_prefix_names() {
 /// Where a name is defined.
 #[test]
 fn a_definition_is_where_the_name_was_declared() {
-    let uri = "file:///tmp/defined.rn";
+    let uri = tmp_uri!("defined.rn");
 
     let mut s = Session::new();
     s.open(uri, "fn helper() { 1 }\n\npub fn main() { helper() }\n");
@@ -748,7 +771,7 @@ fn a_definition_is_where_the_name_was_declared() {
 /// A document is closed and no longer reported on.
 #[test]
 fn a_closed_document_is_dropped() {
-    let uri = "file:///tmp/closed.rn";
+    let uri = tmp_uri!("closed.rn");
 
     let mut s = Session::new();
     s.open(uri, "pub fn main() { let a = 1 }\n");
@@ -795,7 +818,7 @@ fn a_completion_lands_in_the_same_place_in_either_encoding() {
     let utf8 = prefix.len() + 2;
 
     for (utf8_mode, at, want_start) in [(false, utf16 + 3, utf16), (true, utf8 + 3, utf8)] {
-        let uri = "file:///tmp/encoded.rn";
+        let uri = tmp_uri!("encoded.rn");
 
         let mut s = if utf8_mode {
             Session::utf8()
@@ -852,7 +875,7 @@ fn responses(messages: &[serde_json::Value]) -> impl Iterator<Item = &serde_json
 /// `null` - a response to nothing, written for every cancellation.
 #[test]
 fn a_cancellation_is_not_answered() {
-    let uri = "file:///tmp/cancelled.rn";
+    let uri = tmp_uri!("cancelled.rn");
 
     let mut s = Session::new();
     s.open(uri, "let a = 1;\n");
@@ -1016,7 +1039,7 @@ fn a_document_is_formatted_the_way_rune_fmt_formats_it() {
     assert_ne!(want, text, "The test needs something to format");
 
     for manifest in [false, true] {
-        let uri = "file:///tmp/formatted.rn";
+        let uri = tmp_uri!("formatted.rn");
 
         let mut s = if manifest {
             Session::new()
@@ -1051,12 +1074,9 @@ fn a_document_which_cannot_be_formatted_is_an_error() {
     let deep = "(".repeat(70_000);
 
     let cases = [
-        (
-            "file:///tmp/unparseable.rn",
-            "pub fn main() { let a = ; }\n",
-        ),
-        ("file:///tmp/unterminated.rn", "pub fn main() { \"abc }\n"),
-        ("file:///tmp/deep.rn", deep.as_str()),
+        (tmp_uri!("unparseable.rn"), "pub fn main() { let a = ; }\n"),
+        (tmp_uri!("unterminated.rn"), "pub fn main() { \"abc }\n"),
+        (tmp_uri!("deep.rn"), deep.as_str()),
     ];
 
     let mut s = Session::new();
@@ -1072,17 +1092,17 @@ fn a_document_which_cannot_be_formatted_is_an_error() {
         failing.push(s.format_range(uri, (0, 0), (1, 0)));
     }
 
-    let deep_range = "file:///tmp/deep-range.rn";
+    let deep_range = tmp_uri!("deep-range.rn");
     s.open(deep_range, &format!("{deep}\n"));
     failing.push(s.format_range(deep_range, (0, 0), (1, 0)));
 
     // A range which cuts a string in half.
-    let cut = "file:///tmp/cut.rn";
+    let cut = tmp_uri!("cut.rn");
     s.open(cut, "let a = \"hello world\";\n");
     failing.push(s.format_range(cut, (0, 0), (0, 13)));
 
     // And something which should still be served afterwards.
-    let ok = "file:///tmp/still-served.rn";
+    let ok = tmp_uri!("still-served.rn");
     s.open(ok, "let a=1;\n");
     let served = s.format(ok);
 
@@ -1109,7 +1129,7 @@ fn a_document_which_cannot_be_formatted_is_an_error() {
 /// An error says where in the document the formatter gave up.
 #[test]
 fn a_formatting_error_says_where_it_is() {
-    let uri = "file:///tmp/located.rn";
+    let uri = tmp_uri!("located.rn");
 
     let mut s = Session::new();
     s.open(uri, "pub fn main() {\n    let a = ;\n}\n");
@@ -1137,12 +1157,12 @@ fn a_selection_is_formatted_in_place() {
     // From the start of the second line to the start of the sixth, so the
     // selection ends with the line ending before `a`.
     let mut s = Session::new();
-    let uri = "file:///tmp/selected.rn";
+    let uri = tmp_uri!("selected.rn");
     s.open(uri, text);
     let whole_lines = s.format_range(uri, (1, 0), (5, 0));
 
     // A selection which starts and ends partway along a line.
-    let mid = "file:///tmp/mid-line.rn";
+    let mid = tmp_uri!("mid-line.rn");
     let mid_text = "pub fn main() {\n    let a = 1+2  ; a\n}\n";
     s.open(mid, mid_text);
     let mid_line = s.format_range(mid, (1, 12), (1, 15));
@@ -1317,8 +1337,8 @@ fn cargo_metadata(declares: bool) -> rust_alloc::vec::Vec<u8> {
 /// The root a cargo session is opened in, which holds nothing: what the
 /// session knows of cargo is what the test says, and the script is only ever
 /// open in the editor.
-const CARGO_ROOT: &str = "file:///tmp/rune-languageserver-cargo";
-const CARGO_SCRIPT: &str = "file:///tmp/rune-languageserver-cargo/script.rn";
+const CARGO_ROOT: &str = tmp_uri!("rune-languageserver-cargo");
+const CARGO_SCRIPT: &str = tmp_uri!("rune-languageserver-cargo/script.rn");
 
 /// Start a session in [`CARGO_ROOT`] whose cargo metadata is what `metadata`
 /// produces.
@@ -1364,7 +1384,9 @@ fn what_a_cargo_crate_declares_is_not_reported() {
 
     assert_eq!(
         *asked.lock().unwrap(),
-        [std::path::PathBuf::from("/tmp/rune-languageserver-cargo")]
+        [std::path::PathBuf::from(tmp_path!(
+            "rune-languageserver-cargo"
+        ))]
     );
 }
 
@@ -1431,7 +1453,7 @@ fn a_saved_cargo_manifest_is_looked_at_again() {
 
     s.notify(
         "textDocument/didSave",
-        serde_json::json!({"textDocument": {"uri": "file:///tmp/rune-languageserver-cargo/Cargo.toml"}}),
+        serde_json::json!({"textDocument": {"uri": tmp_uri!("rune-languageserver-cargo/Cargo.toml")}}),
     );
 
     // The server may rebuild more than once before the save reaches it, so
