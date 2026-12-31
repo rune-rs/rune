@@ -13,7 +13,7 @@ const INPUT: &str = include_str!("data/aoc_2020_1.txt");
 fn aoc_2020_1b(b: &mut Criterion) {
     let mut data = rune::runtime::Vec::new();
 
-    for line in INPUT.split('\n').filter(|s| !s.is_empty()) {
+    for line in INPUT.lines().filter(|s| !s.is_empty()) {
         data.push_value(str::parse::<i64>(line).unwrap()).unwrap();
     }
 

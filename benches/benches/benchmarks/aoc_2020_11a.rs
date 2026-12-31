@@ -10,7 +10,7 @@ const INPUT: &str = include_str!("data/aoc_2020_11a.txt");
 
 fn aoc_2020_11a(b: &mut Criterion) {
     let input = INPUT
-        .split('\n')
+        .lines()
         .filter(|v| v != &"")
         .map(str::to_owned)
         .collect::<Vec<String>>();
