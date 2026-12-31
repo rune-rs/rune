@@ -873,12 +873,17 @@ impl<'a> State<'a> {
             // The declaration sources of the package and its dependencies,
             // and those the cargo project bundles, are compiled beside each
             // entry point so that what they declare resolves.
+            let mut declared = Vec::new();
+
             for path in &p.package.declarations {
+                declared.try_extend(crate::languageserver::url::from_file_path(path).ok())?;
                 self.insert_declaration(&mut build, path, None)?;
             }
 
             for path in &self.cargo.declarations {
-                if !p.package.declarations.contains(path) {
+                let url = crate::languageserver::url::from_file_path(path);
+
+                if !url.is_ok_and(|url| declared.contains(&url)) {
                     self.insert_declaration(&mut build, path, None)?;
                 }
             }

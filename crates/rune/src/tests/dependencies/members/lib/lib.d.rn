@@ -1,0 +1,2 @@
+/// Declared by the outer library.
+pub extern fn outer() -> u64;

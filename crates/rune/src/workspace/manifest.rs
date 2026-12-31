@@ -347,12 +347,16 @@ pub struct Loader<'a> {
     diagnostics: &'a mut Diagnostics,
     source_loader: &'a mut dyn SourceLoader,
     manifest: &'a mut Manifest,
-    /// The roots of the packages whose dependencies are being loaded, from
+    /// The directory of the outermost manifest, which `path` is relative to.
+    root: PathBuf,
+    /// The normalized path of the package being loaded, which identifies it.
+    path: RelativePathBuf,
+    /// The paths of the packages whose dependencies are being loaded, from
     /// the outermost in, which is what a cycle is noticed by.
-    loading: Vec<PathBuf>,
-    /// The declaration sources a dependency was found to bring, by its root,
+    loading: Vec<RelativePathBuf>,
+    /// The declaration sources a dependency was found to bring, by its path,
     /// so that a package several others depend on is loaded once.
-    resolved: HashMap<PathBuf, Vec<PathBuf>>,
+    resolved: HashMap<RelativePathBuf, Vec<PathBuf>>,
 }
 
 impl<'a> Loader<'a> {
@@ -363,12 +367,20 @@ impl<'a> Loader<'a> {
         source_loader: &'a mut dyn SourceLoader,
         manifest: &'a mut Manifest,
     ) -> Self {
+        let root = sources
+            .get(id)
+            .and_then(|source| source.path()?.parent())
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+
         Self {
             id,
             sources,
             diagnostics,
             source_loader,
             manifest,
+            root,
+            path: RelativePathBuf::new(),
             loading: Vec::new(),
             resolved: HashMap::new(),
         }
@@ -440,8 +452,8 @@ impl<'a> Loader<'a> {
             let span = Spanned::span(&value);
 
             match (&mut package, root) {
-                (Some(package), Some(root)) => {
-                    let (dependencies, declarations) = self.load_dependencies(value, root)?;
+                (Some(package), Some(..)) => {
+                    let (dependencies, declarations) = self.load_dependencies(value)?;
                     package.dependencies = dependencies;
 
                     for path in declarations {
@@ -481,8 +493,8 @@ impl<'a> Loader<'a> {
             match &root {
                 Some(root) => {
                     if let Some(members) = self.load_members(&mut table, root)? {
-                        for (span, path) in members {
-                            self.load_member(span, &path)?;
+                        for (span, path, member) in members {
+                            self.load_member(span, &path, member)?;
                         }
                     }
                 }
@@ -506,7 +518,7 @@ impl<'a> Loader<'a> {
         &mut self,
         table: &mut Table,
         root: &Path,
-    ) -> alloc::Result<Option<Vec<(Span, PathBuf)>>> {
+    ) -> alloc::Result<Option<Vec<(Span, PathBuf, RelativePathBuf)>>> {
         let Some(members) = table.remove("members") else {
             return Ok(None);
         };
@@ -539,7 +551,7 @@ impl<'a> Loader<'a> {
     /// filesystem.
     fn glob_relative_path(
         &mut self,
-        output: &mut Vec<(Span, PathBuf)>,
+        output: &mut Vec<(Span, PathBuf, RelativePathBuf)>,
         span: Span,
         member: &RelativePath,
         root: &Path,
@@ -551,13 +563,22 @@ impl<'a> Loader<'a> {
                 continue;
             };
 
+            let member = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
             path.push(MANIFEST_FILE);
 
             if !path.is_file() {
                 continue;
             }
 
-            output.try_push((span, path))?;
+            let member = RelativePathBuf::from_path(&member)
+                .map(|member| self.path.join_normalized(member))
+                .map_err(|error| glob::GlobError::Io(io::Error::other(error)));
+
+            let Some(member) = self.glob_error(span, &path, member)? else {
+                continue;
+            };
+
+            output.try_push((span, path, member))?;
         }
 
         Ok(())
@@ -587,7 +608,12 @@ impl<'a> Loader<'a> {
     }
 
     /// Try to load the given path as a member in the current manifest.
-    fn load_member(&mut self, span: Span, path: &Path) -> alloc::Result<()> {
+    fn load_member(
+        &mut self,
+        span: Span,
+        path: &Path,
+        member: RelativePathBuf,
+    ) -> alloc::Result<()> {
         let source = match self.source_loader.load(span, path) {
             Ok(source) => source,
             Err(error) => {
@@ -598,17 +624,18 @@ impl<'a> Loader<'a> {
 
         let id = self.sources.insert(source)?;
         let old = std::mem::replace(&mut self.id, id);
+        let old_path = std::mem::replace(&mut self.path, member);
         self.load_manifest()?;
+        self.path = old_path;
         self.id = old;
         Ok(())
     }
 
-    /// Load the `[dependencies]` of the package rooted at `root`, returning
-    /// the dependencies and the declaration sources they bring between them.
+    /// Load the `[dependencies]` of the package being loaded, returning the
+    /// dependencies and the declaration sources they bring between them.
     fn load_dependencies(
         &mut self,
         value: SpannedValue,
-        root: &Path,
     ) -> alloc::Result<(Vec<Dependency>, Vec<PathBuf>)> {
         let mut dependencies = Vec::new();
         let mut declarations = Vec::new();
@@ -617,7 +644,7 @@ impl<'a> Loader<'a> {
             return Ok((dependencies, declarations));
         };
 
-        self.loading.try_push(canonical(root)?)?;
+        self.loading.try_push(self.path.clone())?;
 
         for (key, value) in table {
             let name = String::try_from(key.get_ref().as_str())?;
@@ -627,7 +654,8 @@ impl<'a> Loader<'a> {
                 continue;
             };
 
-            let dir = path.to_path(root);
+            let path = self.path.join_normalized(path);
+            let dir = path.to_path(&self.root);
             let manifest = dir.join(MANIFEST_FILE);
 
             if !manifest.is_file() {
@@ -641,11 +669,7 @@ impl<'a> Loader<'a> {
                 continue;
             }
 
-            // Only identifies the package. Its dependencies are found from `dir`,
-            // since on Windows a canonical path cannot be joined with `..`.
-            let root = canonical(&dir)?;
-
-            if self.loading.contains(&root) {
+            if self.loading.contains(&path) {
                 self.fatal(WorkspaceError::new(
                     span,
                     WorkspaceErrorKind::DependencyCycle { name },
@@ -653,12 +677,13 @@ impl<'a> Loader<'a> {
                 continue;
             }
 
-            let found = match self.resolved.get(&root) {
+            let found = match self.resolved.get(&path) {
                 Some(found) => found.try_clone()?,
                 None => {
-                    let found = self.load_dependency(span, &manifest, &dir, &root)?;
-                    self.resolved
-                        .try_insert(root.try_clone()?, found.try_clone()?)?;
+                    let old = std::mem::replace(&mut self.path, path.clone());
+                    let found = self.load_dependency(span, &manifest, &dir)?;
+                    self.path = old;
+                    self.resolved.try_insert(path, found.try_clone()?)?;
                     found
                 }
             };
@@ -669,7 +694,7 @@ impl<'a> Loader<'a> {
                 }
             }
 
-            dependencies.try_push(Dependency { name, root })?;
+            dependencies.try_push(Dependency { name, root: dir })?;
         }
 
         self.loading.pop();
@@ -714,14 +739,13 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// Load the dependency whose manifest is at `path` in the directory `dir`
-    /// and whose canonical root is `root`, returning the declaration sources it
-    /// brings: its own and those of its dependencies.
+    /// Load the dependency whose manifest is at `path` and whose root is
+    /// `root`, returning the declaration sources it brings: its own and those
+    /// of its dependencies.
     fn load_dependency(
         &mut self,
         span: Span,
         path: &Path,
-        dir: &Path,
         root: &Path,
     ) -> alloc::Result<Vec<PathBuf>> {
         let source = match self.source_loader.load(span, path) {
@@ -734,12 +758,12 @@ impl<'a> Loader<'a> {
 
         let id = self.sources.insert(source)?;
         let old = std::mem::replace(&mut self.id, id);
-        let result = self.load_dependency_manifest(dir, root);
+        let result = self.load_dependency_manifest(root);
         self.id = old;
         result
     }
 
-    fn load_dependency_manifest(&mut self, dir: &Path, root: &Path) -> alloc::Result<Vec<PathBuf>> {
+    fn load_dependency_manifest(&mut self, root: &Path) -> alloc::Result<Vec<PathBuf>> {
         let Some((mut table, _)) = self.parse()? else {
             return Ok(Vec::new());
         };
@@ -764,7 +788,7 @@ impl<'a> Loader<'a> {
         _ = table.remove("workspace");
 
         let transitive = match table.remove("dependencies") {
-            Some(value) => self.load_dependencies(value, dir)?.1,
+            Some(value) => self.load_dependencies(value)?.1,
             None => Vec::new(),
         };
 
@@ -962,23 +986,6 @@ fn find_binary_entry_points(path: &Path) -> Result<Vec<(PathBuf, String)>, FindE
     }
 
     Ok(entry_points)
-}
-
-/// The canonical form of `path`, so that two ways of naming one package are
-/// noticed as the same, or `path` itself if it cannot be resolved.
-fn canonical(path: &Path) -> alloc::Result<PathBuf> {
-    // A manifest loaded as `Rune.toml` has an empty directory, which is the
-    // current one.
-    let path = if path.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        path
-    };
-
-    match path.canonicalize() {
-        Ok(path) => Ok(path),
-        Err(..) => path.try_to_owned(),
-    }
 }
 
 /// Find the declaration sources (`*.d.rn`) in the package rooted at `root`,

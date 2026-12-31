@@ -1167,6 +1167,17 @@ fn a_selection_is_formatted_in_place() {
     );
 }
 
+/// A path through a parent directory has the URL the client knows the file by.
+#[test]
+fn a_url_has_no_parent_directories() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+
+    assert_eq!(
+        super::url::from_file_path(root.join("src/../a b.rn")).expect("Should be a url"),
+        super::url::from_file_path(root.join("a b.rn")).expect("Should be a url"),
+    );
+}
+
 /// Start a session rooted in the fixture package `name` of the dependency
 /// tests, returning it along with the URL of the package's `src/main.rn`.
 fn dependency_session(name: &str) -> (Session, rust_alloc::string::String) {
@@ -1246,7 +1257,7 @@ fn what_no_dependency_declares_is_reported() {
     );
 }
 
-/// A dependency cycle is reported on the manifest which closes it, and does
+/// A dependency cycle is reported on the manifest in which it repeats, and does
 /// not stop the server.
 #[test]
 fn a_dependency_cycle_is_reported_and_survived() {
@@ -1264,7 +1275,7 @@ fn a_dependency_cycle_is_reported_and_survived() {
         notifications(&messages, "textDocument/publishDiagnostics").any(|m| {
             m["params"]["uri"]
                 .as_str()
-                .is_some_and(|u| u.ends_with("cycle-b/Rune.toml"))
+                .is_some_and(|u| u.ends_with("cycle-a/Rune.toml"))
                 && serde_json::to_string(&m["params"]["diagnostics"])
                     .is_ok_and(|d| d.contains("depends on"))
         }),
