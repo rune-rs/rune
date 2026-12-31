@@ -627,14 +627,7 @@ impl<'a> Loader<'a> {
                 continue;
             };
 
-            // The root of a dependency is canonical, which on Windows is a
-            // `\\?\` path. Windows does not resolve `..` in those, so do it here.
-            let dir = if cfg!(windows) && root.is_absolute() {
-                path.to_logical_path(root)
-            } else {
-                path.to_path(root)
-            };
-
+            let dir = path.to_path(root);
             let manifest = dir.join(MANIFEST_FILE);
 
             if !manifest.is_file() {
@@ -648,9 +641,11 @@ impl<'a> Loader<'a> {
                 continue;
             }
 
-            let dir = canonical(&dir)?;
+            // Only identifies the package. Its dependencies are found from `dir`,
+            // since on Windows a canonical path cannot be joined with `..`.
+            let root = canonical(&dir)?;
 
-            if self.loading.contains(&dir) {
+            if self.loading.contains(&root) {
                 self.fatal(WorkspaceError::new(
                     span,
                     WorkspaceErrorKind::DependencyCycle { name },
@@ -658,12 +653,12 @@ impl<'a> Loader<'a> {
                 continue;
             }
 
-            let found = match self.resolved.get(&dir) {
+            let found = match self.resolved.get(&root) {
                 Some(found) => found.try_clone()?,
                 None => {
-                    let found = self.load_dependency(span, &manifest, &dir)?;
+                    let found = self.load_dependency(span, &manifest, &dir, &root)?;
                     self.resolved
-                        .try_insert(dir.try_clone()?, found.try_clone()?)?;
+                        .try_insert(root.try_clone()?, found.try_clone()?)?;
                     found
                 }
             };
@@ -674,7 +669,7 @@ impl<'a> Loader<'a> {
                 }
             }
 
-            dependencies.try_push(Dependency { name, root: dir })?;
+            dependencies.try_push(Dependency { name, root })?;
         }
 
         self.loading.pop();
@@ -719,13 +714,14 @@ impl<'a> Loader<'a> {
         }
     }
 
-    /// Load the dependency whose manifest is at `path` and whose root is
-    /// `root`, returning the declaration sources it brings: its own and those
-    /// of its dependencies.
+    /// Load the dependency whose manifest is at `path` in the directory `dir`
+    /// and whose canonical root is `root`, returning the declaration sources it
+    /// brings: its own and those of its dependencies.
     fn load_dependency(
         &mut self,
         span: Span,
         path: &Path,
+        dir: &Path,
         root: &Path,
     ) -> alloc::Result<Vec<PathBuf>> {
         let source = match self.source_loader.load(span, path) {
@@ -738,12 +734,12 @@ impl<'a> Loader<'a> {
 
         let id = self.sources.insert(source)?;
         let old = std::mem::replace(&mut self.id, id);
-        let result = self.load_dependency_manifest(root);
+        let result = self.load_dependency_manifest(dir, root);
         self.id = old;
         result
     }
 
-    fn load_dependency_manifest(&mut self, root: &Path) -> alloc::Result<Vec<PathBuf>> {
+    fn load_dependency_manifest(&mut self, dir: &Path, root: &Path) -> alloc::Result<Vec<PathBuf>> {
         let Some((mut table, _)) = self.parse()? else {
             return Ok(Vec::new());
         };
@@ -768,7 +764,7 @@ impl<'a> Loader<'a> {
         _ = table.remove("workspace");
 
         let transitive = match table.remove("dependencies") {
-            Some(value) => self.load_dependencies(value, root)?.1,
+            Some(value) => self.load_dependencies(value, dir)?.1,
             None => Vec::new(),
         };
 
