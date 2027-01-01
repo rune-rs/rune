@@ -188,7 +188,14 @@ impl FormatSpec {
     fn float_traits(&self, n: f64) -> (f64, Padding) {
         let flags = self.flags();
 
-        if flags.test(Flag::SignAwareZeroPad) {
+        // A sign bit may be set on what is not a number, but it means nothing.
+        if n.is_nan() {
+            if flags.test(Flag::SignAwareZeroPad) {
+                (n, self.zero_padding(None))
+            } else {
+                (n, self.padding())
+            }
+        } else if flags.test(Flag::SignAwareZeroPad) {
             if n.is_sign_negative() {
                 (-n, self.zero_padding(Some('-')))
             } else {
