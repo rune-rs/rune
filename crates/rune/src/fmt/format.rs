@@ -3,6 +3,8 @@ use crate::ast::{Delimiter, Kind};
 use crate::compile::Result;
 use crate::grammar::{classify, object_key, MaybeNode, NodeClass, StreamBuf};
 
+use core::mem::take;
+
 use super::{Comments, Formatter, Node, Remaining, Stream, Tree};
 
 use Comments::*;
@@ -244,9 +246,18 @@ fn loose_expr_macro_call<'a>(fmt: &mut Formatter<'a>, p: &mut Stream<'a>) -> Res
         let mut buf = None;
         let mut has_ws = false;
         let mut last = None;
+        let mut line_comment = false;
 
         while let Some(node) = p.next_with_ws() {
             if matches!(node.kind(), K![,]) {
+                // The comma has to stay on a line after a line comment, or it
+                // becomes part of the comment.
+                if take(&mut line_comment) {
+                    if let Some(buf) = buf.take() {
+                        fmt.write_raw(buf)?;
+                    }
+                }
+
                 last = Some(node.clone());
                 fmt.write_raw(node)?;
                 fmt.nl(1)?;
@@ -267,6 +278,7 @@ fn loose_expr_macro_call<'a>(fmt: &mut Formatter<'a>, p: &mut Stream<'a>) -> Res
 
             fmt.flush_whitespace(false)?;
             last = Some(node.clone());
+            line_comment = matches!(node.kind(), Kind::Comment);
             fmt.write_raw(node)?;
             has_ws = false;
         }
@@ -298,9 +310,18 @@ fn compact_expr_macro_call<'a>(
         let mut buf = None;
         let mut has_ws = false;
         let mut last = None;
+        let mut line_comment = false;
 
         while let Some(node) = p.next_with_ws() {
             if matches!(node.kind(), K![,]) {
+                // The comma has to stay on a line after a line comment, or it
+                // becomes part of the comment.
+                if take(&mut line_comment) {
+                    if let Some(buf) = buf.take() {
+                        fmt.write_raw(buf)?;
+                    }
+                }
+
                 last = Some(node.clone());
                 fmt.write_raw(node)?;
                 fmt.ws()?;
@@ -321,6 +342,7 @@ fn compact_expr_macro_call<'a>(
 
             fmt.flush_whitespace(false)?;
             last = Some(node.clone());
+            line_comment = matches!(node.kind(), Kind::Comment);
             fmt.write_raw(node)?;
             has_ws = false;
         }
