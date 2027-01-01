@@ -1551,6 +1551,17 @@ fn macro_comments_are_not_repeated() {
     assert_format!(r#"println!(1) /* b */;"#);
 }
 
+/// A line comment in the token stream of a macro runs to the end of the line, so
+/// the comma which follows it must not be moved onto that line.
+#[test]
+fn macro_line_comment_before_comma() {
+    assert_format!("println!(\"{}\" // a\n, 1);");
+    assert_format!(
+        "println!{\n    a // a\n    , b\n};",
+        "println!{\n    a // a\n    ,\n    b\n};"
+    );
+}
+
 /// Whether something is laid out over several lines is decided by how much
 /// there is to fit on one, and the layout writes a comma to close what it
 /// expands. Counting that comma made the decision depend on how the source had
