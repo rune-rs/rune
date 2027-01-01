@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798693677237,
+  "lastUpdate": 1798781499922,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -38603,6 +38603,160 @@ window.BENCHMARK_DATA = {
             "name": "unit_encoding_decode_without_debug",
             "value": 4207,
             "range": "± 17",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "menttii",
+            "username": "menttii",
+            "email": "125797398+menttii@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "052906d75de8505f4af78c73107f9362df78ea17",
+          "message": "Accept the byte literals b'\\\\' and b'\\''\n\nThe lexer advanced one character too far before it read a byte literal,\nso it skipped the first character of the content. An escaped backslash\nor an escaped quote then failed to compile.",
+          "timestamp": "2026-12-30T17:14:08Z",
+          "url": "https://github.com/rune-rs/rune/commit/052906d75de8505f4af78c73107f9362df78ea17"
+        },
+        "date": 1798781498870,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 6554481,
+            "range": "± 120378",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 2155725,
+            "range": "± 50952",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 565,
+            "range": "± 46",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 696,
+            "range": "± 19",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 61914,
+            "range": "± 4960",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 658291,
+            "range": "± 20257",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 159485937,
+            "range": "± 9181562",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 186365878,
+            "range": "± 6588117",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 6018552,
+            "range": "± 490638",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 46211016,
+            "range": "± 1263166",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 324515,
+            "range": "± 6357",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 3523784,
+            "range": "± 258573",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 18179873,
+            "range": "± 1499740",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 3012993,
+            "range": "± 34702",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 116718,
+            "range": "± 1011",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 1303976,
+            "range": "± 135536",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "nbody_1000",
+            "value": 1753351,
+            "range": "± 24693",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 467,
+            "range": "± 9",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_encode_with_debug",
+            "value": 5245,
+            "range": "± 451",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_with_debug",
+            "value": 6032,
+            "range": "± 174",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_foreign_endian",
+            "value": 6810,
+            "range": "± 380",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_without_debug",
+            "value": 3162,
+            "range": "± 82",
             "unit": "ns/iter"
           }
         ]
