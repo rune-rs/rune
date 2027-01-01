@@ -372,6 +372,9 @@ pub(crate) enum ErrorKind {
         #[cfg(feature = "emit")]
         object: Span,
     },
+    DuplicateFieldName {
+        name: Box<str>,
+    },
     InstanceFunctionOutsideImpl,
     UnsupportedTupleIndex {
         number: ast::Number,
@@ -878,6 +881,9 @@ impl fmt::Display for ErrorKind {
             }
             ErrorKind::DuplicateObjectKey { .. } => {
                 write!(f, "Duplicate key in literal object")?;
+            }
+            ErrorKind::DuplicateFieldName { name } => {
+                write!(f, "Field `{name}` is declared more than once")?;
             }
             ErrorKind::InstanceFunctionOutsideImpl => {
                 write!(f, "Instance function declared outside of `impl` block")?;

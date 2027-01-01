@@ -1408,8 +1408,22 @@ fn fields(
 
             while let MaybeNode::Some(node) = p.eat(Field) {
                 comma.exactly_one(idx)?;
+                let span = node.span();
                 let name = node.parse(|p| field(idx, p, item_meta))?;
                 let name = name.resolve(resolve_context!(idx.q))?;
+
+                if fields
+                    .iter()
+                    .any(|f: &meta::FieldMeta| f.name.as_ref() == name)
+                {
+                    return Err(Error::new(
+                        span,
+                        ErrorKind::DuplicateFieldName {
+                            name: name.try_into()?,
+                        },
+                    ));
+                }
+
                 let position = fields.len();
                 fields.try_push(meta::FieldMeta {
                     name: name.try_into()?,
