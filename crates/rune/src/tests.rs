@@ -505,6 +505,8 @@ mod doc_links;
 #[cfg(all(not(miri), feature = "doc"))]
 mod doc_visitor;
 #[cfg(not(miri))]
+mod duplicate_field;
+#[cfg(not(miri))]
 mod dynamic_hash;
 #[cfg(not(miri))]
 mod esoteric_impls;
