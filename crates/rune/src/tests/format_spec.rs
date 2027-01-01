@@ -80,6 +80,31 @@ fn the_sign_survives_zero_padding() {
     assert_eq!(out, "00001.50");
 }
 
+/// What is not a number has no sign, whichever one its bits carry and whether
+/// or not one was asked for.
+///
+/// `{:05}` wrote `-0NaN` for a `NaN` with the sign bit set, which is what
+/// `0.0 / 0.0` is on some platforms, and `{:+}` wrote `+NaN`.
+#[test]
+fn nan_has_no_sign() {
+    for value in ["f64::NAN", "-f64::NAN"] {
+        for (spec, expected) in [
+            ("{}", "NaN"),
+            ("{:+}", "NaN"),
+            ("{:05}", "00NaN"),
+            ("{:+05}", "00NaN"),
+            ("{:>5?}", "  NaN"),
+            ("{:+.1}", "NaN"),
+        ] {
+            let out: String = eval(format!(r#"format!("{spec}", {value})"#));
+            assert_eq!(out, expected, "{spec} {value}");
+        }
+    }
+
+    let out: String = eval(r#"format!("{:+06}", -(1.0 / 0.0))"#);
+    assert_eq!(out, "-00inf");
+}
+
 /// A number written in a radix carries a prefix when one is asked for with
 /// `#`, which goes between the sign and the digits.
 ///
