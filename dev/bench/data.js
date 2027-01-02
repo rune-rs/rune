@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798781499922,
+  "lastUpdate": 1798866070276,
   "repoUrl": "https://github.com/rune-rs/rune",
   "entries": {
     "Benchmark": [
@@ -38757,6 +38757,160 @@ window.BENCHMARK_DATA = {
             "name": "unit_encoding_decode_without_debug",
             "value": 3162,
             "range": "± 82",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "manualmapped",
+            "username": "manualmapped",
+            "email": "132576629+manualmapped@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "John-John Tedro",
+            "username": "udoprog",
+            "email": "johnjohn.tedro@gmail.com"
+          },
+          "id": "6958b5b194c4e9fa11d12c3a29228254d2822525",
+          "message": "Reject a struct field which is declared twice",
+          "timestamp": "2027-01-01T18:11:44Z",
+          "url": "https://github.com/rune-rs/rune/commit/6958b5b194c4e9fa11d12c3a29228254d2822525"
+        },
+        "date": 1798866069178,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "primes/rhai",
+            "value": 11592356,
+            "range": "± 528657",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "primes/rune",
+            "value": 3602730,
+            "range": "± 73131",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rhai",
+            "value": 1060,
+            "range": "± 21",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "eval/rune",
+            "value": 1056,
+            "range": "± 30",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1a",
+            "value": 111097,
+            "range": "± 1583",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_1b",
+            "value": 1146465,
+            "range": "± 11881",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_11a",
+            "value": 282773541,
+            "range": "± 2888610",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "aoc_2020_19b",
+            "value": 318550467,
+            "range": "± 2107976",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "sync_call",
+            "value": 10078102,
+            "range": "± 48924",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "await_call",
+            "value": 76171564,
+            "range": "± 708790",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world",
+            "value": 538515,
+            "range": "± 6763",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_hello_world2",
+            "value": 5828453,
+            "range": "± 53330",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_fib",
+            "value": 31627671,
+            "range": "± 328272",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "brainfuck_loopity",
+            "value": 5018003,
+            "range": "± 61551",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_15",
+            "value": 196365,
+            "range": "± 3031",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "fib_20",
+            "value": 2170671,
+            "range": "± 13654",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "nbody_1000",
+            "value": 2799230,
+            "range": "± 28231",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "external_functions",
+            "value": 664,
+            "range": "± 8",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_encode_with_debug",
+            "value": 9204,
+            "range": "± 67",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_with_debug",
+            "value": 10520,
+            "range": "± 265",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_foreign_endian",
+            "value": 11666,
+            "range": "± 114",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "unit_encoding_decode_without_debug",
+            "value": 5653,
+            "range": "± 81",
             "unit": "ns/iter"
           }
         ]
