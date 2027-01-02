@@ -584,6 +584,8 @@ mod unit_constants;
 mod unit_encoding;
 #[cfg(not(miri))]
 mod unreachable;
+#[cfg(all(not(miri), feature = "serde"))]
+mod value_serde;
 #[cfg(not(miri))]
 mod vec_sort;
 #[cfg(not(miri))]

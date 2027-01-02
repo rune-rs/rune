@@ -360,6 +360,13 @@ host which has some should pass it to `Vm::with_seed`.
 
 ### Fixed
 
+- An integer between `i64::MAX` and `u64::MAX` is deserialized into a `Value` as
+  a `u64`, which includes `json::from_string` and `toml::from_string`. It used to
+  become a negative number. Deserializing one which does not fit in a `u64`
+  either from a format with 128-bit integers is an error.
+- An `i64` and a `u64` can be compared, sorted and used as keys together whatever
+  their values are, as in `5 == u64::MAX`. This used to fail when one did not fit
+  in the type of the other, and always when sorting and for keys.
 - The byte literals `b'\\'` and `b'\''` can be used, like the character
   literals `'\\'` and `'\''`. The lexer skipped the first character of a byte
   literal, so both failed to compile. `b'''` used to be accepted as `b'\''` and
